@@ -22,6 +22,7 @@
     <string name="hint_server_failed">Could not start the game server. Close other apps that share files over Wi‑Fi and reopen this one.</string>
     <string name="hint_open_address">Open the address below in the browser of your TV or PC.</string>
     <string name="hint_recenter">Point the top of the phone at the TV and tap Recenter.</string>
+    <string name="hint_calibrating">Calibrating: follow the steps on the TV. The phone buzzes as each position is taken, and twice at the end.</string>
     <string name="hint_paused">Paused.</string>
     <string name="hint_serve">Your serve: swing the paddle through the ball</string>
     <string name="hint_play">The paddle on the TV follows your phone. Swing it through the ball.</string>
@@ -33,6 +34,12 @@
     <string name="address_failed">Server not running</string>
     <string name="steps">The phone and the TV must be on the same Wi‑Fi.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
 
+    <string name="calibrate">Calibrate</string>
+    <string name="calibrated">Calibrated ✓</string>
+    <string name="calibrate_stop">Stop calibrating</string>
+    <string name="calibrate_again">Calibrate again</string>
+    <string name="calibrate_remove">Remove the calibration</string>
+
     <string name="settings">Settings</string>
     <string name="settings_done">Done</string>
     <string name="settings_reset">Reset all</string>
@@ -43,6 +50,7 @@
     <string name="notification_text">Streaming this phone\'s motion to the TV, screen on or off.</string>
     <string name="notification_stop">Stop</string>
 
+    <string name="toast_calibrate_first">Connect the TV and tap Recenter first.</string>
     <string name="toast_no_motion">No motion data yet. Try again in a moment.</string>
     <string name="toast_point_flat">Hold the phone flat like a remote, top edge towards the TV, then tap Recenter.</string>
 </resources>

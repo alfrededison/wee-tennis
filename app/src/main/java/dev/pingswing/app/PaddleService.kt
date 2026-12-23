@@ -47,6 +47,8 @@ class PaddleService : Service() {
         val level: String = "normal",
         val paused: Boolean = false,
         val winner: String? = null,
+        /** The calibration position the TV is waiting for (0 and up), or -1 when not calibrating. */
+        val calStep: Int = -1,
     )
 
     private val link = Link()
@@ -60,6 +62,10 @@ class PaddleService : Service() {
     @Volatile private var latest: MotionSensors.Sample? = null
     /** Where the phone pointed when Recenter was pressed; the page turns the paddle by this. */
     @Volatile private var heading: Float? = null
+
+    /** The player's calibration ([Calibration.canonical]'s JSON), or null. Written on the main thread. */
+    @Volatile var calibration: String? = null
+        private set
 
     /** When the player last did something: left the controller screen, or hit the ball. */
     @Volatile private var lastPlayAt = 0L
@@ -124,6 +130,7 @@ class PaddleService : Service() {
         noDisplaySince = SystemClock.elapsedRealtime()
         lastPlayAt = noDisplaySince
         tuning = Tuning(this)
+        calibration = calibrationPrefs().getString(CALIBRATION_KEY, null)
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             getSystemService(VibratorManager::class.java).defaultVibrator
         } else {
@@ -203,6 +210,21 @@ class PaddleService : Service() {
         return null
     }
 
+    /** Forgets the calibration: the paddle goes back to following the phone's tilt. */
+    fun clearCalibration() {
+        keepCalibration(null)
+        onChange?.invoke()
+    }
+
+    private fun keepCalibration(json: String?) {
+        calibration = json
+        calibrationPrefs().edit().apply { if (json == null) remove(CALIBRATION_KEY) else putString(CALIBRATION_KEY, json) }.apply()
+        // To every display, the one that made it included: for that one it changes nothing.
+        server?.broadcast(Protocol.calibration(json))
+    }
+
+    private fun calibrationPrefs() = getSharedPreferences("calibration", Context.MODE_PRIVATE)
+
     internal fun tune(setting: Tuning.Setting, position: Int) {
         tuning.set(setting, position)
         server?.broadcast(Protocol.tune(setting.key, tuning.value(setting)))
@@ -279,7 +301,7 @@ class PaddleService : Service() {
             override fun onDisplaysChanged(count: Int) = onServer { displays = count }
 
             // A page that has just connected knows none of the player's settings.
-            override fun welcome(): List<String> = allTuning()
+            override fun welcome(): List<String> = allTuning() + Protocol.calibration(calibration)
 
             override fun onBadMessage(error: RuntimeException) {
                 Log.w(TAG, "Dropped a message from the game page", error)
@@ -300,7 +322,16 @@ class PaddleService : Service() {
                         buzzForHit(message.optDouble("p"))
                     }
                     "point" -> buzzForPoint(message.optBoolean("won"))
+                    "cal" -> {
+                        val made = Calibration.canonical(message.optJSONObject("v")) ?: return
+                        lastPlayAt = SystemClock.elapsedRealtime()
+                        buzzTwice()         // the last position was taken, and that is all of them
+                        onServer { keepCalibration(made) }
+                    }
                     "state" -> onServer {
+                        val calStep = message.optInt("cal", -1)
+                        // A calibration position was taken: say so in the hand that is holding it out.
+                        if (calStep > game.calStep && calStep > 0) buzz(25, 160)
                         game = GameState(
                             phase = message.optString("phase", "idle"),
                             you = message.optInt("you"),
@@ -309,6 +340,7 @@ class PaddleService : Service() {
                             level = message.optString("level", "normal"),
                             paused = message.optBoolean("paused"),
                             winner = if (message.isNull("winner")) null else message.optString("winner"),
+                            calStep = calStep,
                         )
                     }
                 }
@@ -340,9 +372,16 @@ class PaddleService : Service() {
     }
 
     private fun buzzForPoint(won: Boolean) {
+        if (won) {
+            buzzTwice()
+        } else if (vibrator.hasVibrator()) {
+            vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 160), -1))
+        }
+    }
+
+    private fun buzzTwice() {
         if (!vibrator.hasVibrator()) return
-        val timings = if (won) longArrayOf(0, 40, 70, 60) else longArrayOf(0, 160)
-        vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
+        vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 40, 70, 60), -1))
     }
 
     private fun buzz(millis: Long, amplitude: Int) {
@@ -356,6 +395,7 @@ class PaddleService : Service() {
         private const val TAG = "PingSwing"
         private const val CHANNEL = "paddle"
         private const val NOTIFICATION_ID = 1
+        private const val CALIBRATION_KEY = "v"
         private val PORTS = 8080..8089
         private const val MAX_MESSAGE_CHARS = 512
         private const val IDLE_CHECK_MS = 30_000L

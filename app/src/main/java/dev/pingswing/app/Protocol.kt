@@ -13,12 +13,15 @@ internal object Protocol {
         append('}')
     }
 
-    /** A button press: pause, restart, recenter, or level with the level's key as [value]. */
+    /** A button press: pause, restart, recenter, calibrate, or level with the level's key as [value]. */
     fun command(name: String, value: String? = null): String =
         if (value == null) "{\"t\":\"cmd\",\"c\":\"$name\"}" else "{\"t\":\"cmd\",\"c\":\"$name\",\"v\":\"$value\"}"
 
     /** A setting from the phone's Settings screen: [key] is one of the page's PS.TUNING. */
     fun tune(key: String, value: Double): String = "{\"t\":\"cmd\",\"c\":\"tune\",\"k\":\"$key\",\"v\":$value}"
+
+    /** The calibration the phone keeps ([Calibration.canonical]'s JSON), or that there is none. */
+    fun calibration(json: String?): String = "{\"t\":\"cmd\",\"c\":\"cal\",\"v\":${json ?: "null"}}"
 
     private fun StringBuilder.appendArray(values: FloatArray): StringBuilder {
         append('[')

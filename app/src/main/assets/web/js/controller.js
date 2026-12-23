@@ -16,6 +16,8 @@
 //     as it happens and then let go of over the next second;
 //   - where the paddle settles is a spot in front of the player, shifted a little the way the top
 //     of the phone points, because nothing else about where the phone is can be known for long.
+//     Once the player has calibrated (calibrate.js), it settles instead on the spot of the table
+//     that belongs to the reach the phone is turned like.
 (function (root) {
   'use strict';
   var PS = root.PS = root.PS || {};
@@ -59,11 +61,17 @@
 
   function Controller() {
     this.q = quat.identity();        // paddle orientation in the game frame
-    this.calibrated = false;
+    this.aimed = false;              // the player has said where the screen is (Recenter)
+    this.cal = null;                 // the player's calibration (PS.readCalibration), if any
     this.omega = [0, 0, 0];          // angular velocity, game frame
     this.speed = 0;                  // rad/s
     this.velocity = [0, 0, 0];       // of the phone, game frame, m/s
+    this.tip = [0, 0, -1];           // the way the top of the phone points, game frame
+    this.accel = null;               // the phone's acceleration, game frame, m/s^2
+    this.steady = false;             // the last sample followed straight on from the one before
     this.offset = [0, 0, 0];         // how far the phone has just moved from where it settles
+    // Calibrated only: the settling spot's own movement, let go of exactly as `offset` is.
+    this.sweep = { last: [0, 0, 0], step: [0, 0, 0], shown: [0, 0, 0] };
     this.arm = PS.PADDLE_REST.slice();
     this.pos = PS.PADDLE_REST.slice();
     this.jumps = 0;                  // times the paddle was put somewhere rather than moved there
@@ -75,13 +83,19 @@
 
   Controller.prototype.connected = function (now) { return now - this.lastAt < STALE_MS; };
 
+  // Starts or stops using a calibration. The paddle is put where it now settles, not moved there.
+  Controller.prototype.setCalibration = function (cal) {
+    this.cal = cal || null;
+    this.prevRaw = null;
+  };
+
   Controller.prototype.onMotion = function (m, now) {
     if (!m.q || m.q.length !== 4 || !isFinite(m.q[0] + m.q[1] + m.q[2] + m.q[3]) || !isFinite(m.ts)) return;
     var raw = quat.normalize(m.q);
     var toGame = FIX;
-    this.calibrated = typeof m.y === 'number' && isFinite(m.y);
-    if (this.calibrated) toGame = quat.mul(FIX, quat.fromAxisAngle([0, 0, 1], m.y));
-    var heading = this.calibrated ? m.y : null;
+    this.aimed = typeof m.y === 'number' && isFinite(m.y);
+    if (this.aimed) toGame = quat.mul(FIX, quat.fromAxisAngle([0, 0, 1], m.y));
+    var heading = this.aimed ? m.y : null;
     var recentred = this.prevRaw !== null && heading !== this.heading;
     this.heading = heading;
     this.q = quat.mul(toGame, raw);
@@ -100,32 +114,56 @@
     }
     this.speed = v3.len(this.omega);
 
-    var arm = PS.armPosition(quat.rotate(this.q, [0, 1, 0]));
+    var tip = quat.rotate(this.q, [0, 1, 0]);
+    // A calibration is of directions relative to the screen: no use until the phone is aimed.
+    var cal = this.aimed ? this.cal : null;
+    var arm = cal ? PS.settleSpot(cal, tip) : PS.armPosition(tip);
     var v = this.velocity, o = this.offset, k = PS.TUNING, i;
+    var sw = this.sweep, shift = o;                  // shift: what is added to the settling spot
+    this.tip = tip;
+    this.accel = finite3(m.a) ? quat.rotate(this.q, m.a) : null;
+    this.steady = steady;
     if (!steady) {
       // The first sample, a gap in the stream or a Recenter: whatever happened meanwhile is
       // unknown. The paddle is put where it settles, and that is counted so the game does not
       // take the jump for a swing.
       v[0] = v[1] = v[2] = o[0] = o[1] = o[2] = 0;
+      sw.last = [0, 0, 0]; sw.step = [0, 0, 0]; sw.shown = [0, 0, 0];
       this.pos = PS.keepInReach(arm.slice());
       this.jumps++;
     } else {
-      var accel = finite3(m.a) && k.translation > 0 ? quat.rotate(this.q, m.a) : null;
+      var accel = k.translation > 0 ? this.accel : null;
       var keepV = Math.exp(-dt / Math.max(k.velocityMemory, 0.01));
       var keepO = Math.exp(-dt / Math.max(k.offsetMemory, 0.01));
       for (i = 0; i < 3; i++) {
         var swept = arm[i] - this.arm[i];            // how far turning alone moved the settling spot
         if (accel) {
           v[i] = clamp((v[i] + accel[i] * dt) * keepV, -MAX_SPEED, MAX_SPEED);
-          // Turning the phone about the wrist or elbow moves it too, and the accelerometer has
-          // already felt that: take that share of the sweep back out, so it is not shown twice.
-          o[i] = clamp((o[i] + v[i] * dt * k.translation - swept * k.overlap) * keepO, -MAX_OFFSET, MAX_OFFSET);
+          if (cal) {
+            // Calibrated, the settling spot goes where a reach goes, so a reach is in both the
+            // sweep and the hand's movement. Only what the hand did beyond the sweep is added.
+            // To compare the two, the sweep is let go of just as the hand's movement is (the same
+            // two fades, of speed and of distance); then as much of the hand's movement as the
+            // sweep shows the same way is left out, up to all of it. A turn of the wrist with no
+            // movement to match is never held back.
+            o[i] = clamp((o[i] + v[i] * dt * k.translation * cal.gain[i]) * keepO, -MAX_OFFSET, MAX_OFFSET);
+            sw.step[i] = (sw.step[i] + swept - sw.last[i]) * keepV;
+            sw.shown[i] = (sw.shown[i] + sw.step[i]) * keepO;
+            sw.last[i] = swept;
+            if (shift === o) shift = [0, 0, 0];
+            shift[i] = o[i] * sw.shown[i] <= 0 ? o[i]
+              : (o[i] > 0 ? Math.max(0, o[i] - sw.shown[i]) : Math.min(0, o[i] - sw.shown[i]));
+          } else {
+            // Turning the phone about the wrist or elbow moves it too, and the accelerometer has
+            // already felt that: take that share of the sweep back out, so it is not shown twice.
+            o[i] = clamp((o[i] + v[i] * dt * k.translation - swept * k.overlap) * keepO, -MAX_OFFSET, MAX_OFFSET);
+          }
         } else {
           v[i] = swept / dt;                         // no accelerometer: only turning is known
           o[i] = 0;
         }
       }
-      var target = PS.keepInReach(v3.add(arm, o));
+      var target = PS.keepInReach(v3.add(arm, shift));
       this.pos = k.smoothing > 0 ? v3.lerp(this.pos, target, 1 - Math.exp(-dt / k.smoothing)) : target;
     }
     this.arm = arm;

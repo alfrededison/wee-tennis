@@ -104,7 +104,7 @@ function tapPhone(views, prefix) {
     if (!views.some((v) => v.text === 'TV connected')) throw new Error('the phone does not show "TV connected"');
     for (let attempt = 0; ; attempt++) {
       tapPhone(views, 'RECENTER');
-      try { await until(() => window.pingSwing.controller.calibrated, 'Recenter to take effect', 2500); break; } catch (e) {
+      try { await until(() => window.pingSwing.controller.aimed, 'Recenter to take effect', 2500); break; } catch (e) {
         if (attempt >= 3) throw e;
         adb('emu', 'rotate');
         await sleep(2500);

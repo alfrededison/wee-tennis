@@ -137,12 +137,23 @@
         android:textColor="@color/muted"
         android:textSize="13sp" />
 
-    <Button
-        android:id="@+id/settings"
-        style="@style/SmallButton"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:layout_weight="0"
-        android:text="@string/settings" />
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/calibrate"
+            style="@style/SmallButton"
+            android:layout_height="48dp"
+            android:layout_marginEnd="8dp"
+            android:text="@string/calibrate" />
+
+        <Button
+            android:id="@+id/settings"
+            style="@style/SmallButton"
+            android:layout_height="48dp"
+            android:text="@string/settings" />
+    </LinearLayout>
 </LinearLayout>

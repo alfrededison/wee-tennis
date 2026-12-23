@@ -79,8 +79,10 @@
     if (this.flashes.length > 4) this.flashes.shift();
   };
 
-  // game: PS.Game; now: ms.
-  Renderer.prototype.draw = function (game, now) {
+  // game: PS.Game; now: ms. guide: while calibrating, {at: the spot being calibrated, q: how the
+  // phone is turned, hold: 0..1 how long it has been held still}; it is drawn in place of the
+  // player's paddle.
+  Renderer.prototype.draw = function (game, now, guide) {
     var self = this;
     this._hall();
     this._table();
@@ -90,7 +92,8 @@
       { z: game.ai.z - 0.5, draw: function () { self._bot(game, now); } },
       { z: game.ball.p[2], draw: function () { self._ball(game); } },
       { z: 0, draw: function () { self._net(); } },
-      { z: game.player.pos[2] + 0.02, draw: function () { self._playerPaddle(game); } }
+      guide ? { z: guide.at[2] + 0.02, draw: function () { self._guide(guide, now); } }
+        : { z: game.player.pos[2] + 0.02, draw: function () { self._playerPaddle(game); } }
     ];
     items.sort(function (a, b) { return a.z - b.z; });
     for (var i = 0; i < items.length; i++) items[i].draw();
@@ -299,6 +302,25 @@
       g.fill();
     }
     this._paddle(p, pl.q, 1.25, '#e2483d', '#23262e', 0.78);   // the ball stays visible through it
+  };
+
+  // The spot being calibrated: the paddle as the phone is turned, in a ring that fills as the
+  // phone is held still.
+  Renderer.prototype._guide = function (guide, now) {
+    var g = this.g, c = this.project(guide.at);
+    var r = (0.19 + 0.012 * Math.sin(now / 260)) * c[2];
+    this._paddle(guide.at, guide.q, 1.25, '#e2483d', '#23262e', 0.9);
+    g.lineWidth = Math.max(3, 0.02 * c[2]);
+    g.beginPath();
+    g.arc(c[0], c[1], r, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(255,255,255,0.4)';
+    g.stroke();
+    if (guide.hold > 0) {
+      g.beginPath();
+      g.arc(c[0], c[1], r, -Math.PI / 2, -Math.PI / 2 + guide.hold * Math.PI * 2);
+      g.strokeStyle = '#8df0b0';
+      g.stroke();
+    }
   };
 
   Renderer.prototype._bot = function (game, now) {

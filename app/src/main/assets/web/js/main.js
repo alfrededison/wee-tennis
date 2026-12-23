@@ -3,9 +3,13 @@
 // Phone -> page:  {t:'m', ...} motion (see controller.js)
 //                 {t:'cmd', c:'pause'|'restart'|'level'|'recenter', v?}
 //                 {t:'cmd', c:'tune', k: key of PS.TUNING, v: number}   a setting on the phone
-// Page -> phone:  {t:'state', phase, you, bot, server, level, paused, winner}
+//                 {t:'cmd', c:'calibrate'}   start calibrating, or stop if under way
+//                 {t:'cmd', c:'cal', v: calibration or null}   the one the phone keeps (calibrate.js)
+// Page -> phone:  {t:'state', phase, you, bot, server, level, paused, winner, cal}
+//                   cal: the calibration position being waited for (0..), or -1
 //                 {t:'hit', p}   the player's paddle met the ball (the phone buzzes)
 //                 {t:'point', won}
+//                 {t:'cal', v: calibration}   a calibration has just been made, for the phone to keep
 (function () {
   'use strict';
   var PS = window.PS;
@@ -36,11 +40,16 @@
   // Who is moving the paddle: null (nobody yet), 'phone', 'keys' (mouse + Space) or 'auto' (demo).
   var mode = 'auto' in params ? 'auto' : null;
   var socket = null;
-  var lostPhone = false;          // the match was paused because the phone went quiet
+  var heldUp = false;             // the match was paused because the phone went quiet or is calibrating
+  var calibrator = null;          // a calibration under way (PS.Calibrator)
+  var calibratedAt = -Infinity;   // when the last one ended, with the arm wherever that left it
+  var calText = 'null';           // the calibration in use, as the phone sent it
+  var notice = null, noticeUntil = 0;   // [title, sub] shown over the game for a moment
   var tuneToasts = false;         // show a setting that the phone changes
   var powerAt = -Infinity;
   var toast = '', toastUntil = 0;
   var restartAt = 0;
+  var RESUME_MS = 3000;
 
   // ---- phone link ----------------------------------------------------------------------------
 
@@ -77,8 +86,56 @@
     };
   }
 
+  function showNotice(title, sub, ms) {
+    notice = [title, sub];
+    noticeUntil = performance.now() + ms;
+  }
+
+  function endCalibration() {
+    calibrator = null;
+    calibratedAt = performance.now();
+  }
+
+  function useCalibration(raw) {
+    var text = JSON.stringify(raw === undefined ? null : raw);
+    if (text === calText) return;
+    calText = text;
+    controller.setCalibration(PS.readCalibration(raw));
+  }
+
+  // The last position has been taken: put the calibration to use and give it to the phone to keep.
+  function finishCalibration() {
+    var cal = calibrator.result(), t = calibrator.travel(), unclear = calibrator.unclear();
+    endCalibration();
+    if (!cal) {
+      showNotice('Calibration failed', 'The positions all looked the same to the phone. Try again with bigger moves', 5000);
+      return;
+    }
+    useCalibration(cal);
+    send({ t: 'cal', v: cal });
+    var parts = [];
+    function cm(d) { return Math.round(d * 100) + ' cm '; }
+    if (t.side !== null) parts.push(cm(t.side) + 'side to side');
+    if (t.forward !== null) parts.push(cm(t.forward) + 'forward');
+    if (t.up !== null) parts.push(cm(t.up) + 'up');
+    var sub = parts.length ? 'Your reach: ' + parts.join(', ') : 'Your reach now spans the table';
+    if (unclear.length) sub += '. ' + unclear.join(', ') + ': the phone was turned as when ready, so only quick moves show';
+    showNotice('Calibrated', sub, 6000);
+  }
+
   function onMotion(m) {
     controller.onMotion(m, performance.now());
+    if (calibrator) {
+      var took = calibrator.sample(m.ts, controller.tip, controller.accel, controller.speed,
+        controller.steady && controller.aimed);
+      if (took) sound.table();
+      if (calibrator.done()) finishCalibration();
+      else if (calibrator.failed) {
+        var why = calibrator.pointing ? 'No position was held still' : 'The phone was never pointed at the screen';
+        endCalibration();
+        showNotice('Calibration stopped', why, 4000);
+      }
+    }
     if (mode !== 'phone') {
       // A phone outranks the keyboard and the demo: start over with it.
       mode = 'phone';
@@ -91,11 +148,29 @@
     if (m.c === 'level') {
       game.setLevel(m.v);
     } else if (m.c === 'pause') {
-      if (game.phase !== 'idle' && game.phase !== 'over') { game.paused = !game.paused; lostPhone = false; }
+      if (!calibrator && game.phase !== 'idle' && game.phase !== 'over') {
+        // Resume tapped while the match waits for the hand after a calibration: no more waiting.
+        if (heldUp) calibratedAt = -Infinity;
+        game.paused = !game.paused; heldUp = false;
+      }
     } else if (m.c === 'restart') {
-      if (mode === 'phone' && controller.calibrated) game.startMatch();
+      if (mode === 'phone' && controller.aimed && !calibrator) game.startMatch();
     } else if (m.c === 'recenter') {
       toast = 'Recentered'; toastUntil = performance.now() + 1500;
+      // The positions taken so far were measured from where the screen used to be.
+      if (calibrator) calibrator = new PS.Calibrator();
+    } else if (m.c === 'calibrate') {
+      if (calibrator) {
+        endCalibration();
+        showNotice('Calibration cancelled', '', RESUME_MS);
+      } else if (mode === 'phone' && controller.aimed) {
+        calibrator = new PS.Calibrator();
+        noticeUntil = 0;
+      } else {
+        showNotice('Recenter first', 'Point your phone at this screen and tap RECENTER, then calibrate', 4000);
+      }
+    } else if (m.c === 'cal') {
+      useCalibration(m.v);
     } else if (m.c === 'tune') {
       if (!tunedHere[m.k] && PS.TUNING[m.k] !== m.v && PS.tune(m.k, m.v) && tuneToasts) {
         toast = m.k + ' ' + m.v; toastUntil = performance.now() + 1500;
@@ -188,8 +263,16 @@
     if (mode === null) return ['Ping Swing', 'Waiting for your phone\u2026'];
     if (mode === 'phone') {
       if (!controller.connected(now)) return ['Phone disconnected', 'Open the Ping Swing app again to carry on'];
-      if (!controller.calibrated) return ['Point your phone at this screen', 'then tap RECENTER on the phone'];
+      if (!controller.aimed) return ['Point your phone at this screen', 'then tap RECENTER on the phone'];
+      if (calibrator) {
+        var step = calibrator.current(), wait = Math.ceil(calibrator.getReady());
+        var say = step.say + (wait > 0 ? ' \u00b7 ' + wait : ', and hold still');
+        // Once the time to get ready is up, a phone that is not pointing is what it is waiting for.
+        if (!calibrator.pointing && wait === 0) say = 'Not yet: lay the phone flat and point its top edge at the screen';
+        return ['Calibrate ' + (calibrator.step + 1) + '/' + PS.CAL_STEPS.length + ' \u00b7 ' + step.name, say];
+      }
     }
+    if (now < noticeUntil) return notice;
     if (game.paused) return ['Paused', mode === 'phone' ? 'Tap RESUME on the phone' : 'Press P to carry on'];
     if (game.phase === 'serve') {
       if (game.server !== 'player') return ['Bot to serve', ''];
@@ -232,7 +315,8 @@
     var b = bannerText(now);
     setFlag('banner', 'hidden', !b, setHidden);
     if (b) { setText('banner-title', b[0]); setText('banner-sub', b[1]); }
-    setFlag('banner', 'small', !!b && game.phase === 'serve' && !game.paused && mode !== null, toggleClass('small'));
+    setFlag('banner', 'small', !!b && (!!calibrator || (game.phase === 'serve' && !game.paused && mode !== null)),
+      toggleClass('small'));
 
     setFlag('power', 'hidden', now - powerAt > 1600, setHidden);
     setText('footer', footerText(now));
@@ -242,7 +326,8 @@
   function sendState() {
     var s = {
       t: 'state', phase: game.phase, you: game.score.player, bot: game.score.ai,
-      server: game.server, level: game.levelKey, paused: game.paused, winner: game.winner
+      server: game.server, level: game.levelKey, paused: game.paused, winner: game.winner,
+      cal: calibrator ? calibrator.step : -1
     };
     var text = JSON.stringify(s);
     if (text === lastState) return;
@@ -287,17 +372,22 @@
     var dt = Math.min(0.05, Math.max(0, (ts - last) / 1000));
     last = ts;
 
-    var control = null;
+    var control = null, guide = null;
     if (mode === 'phone') {
       // The phone can play once its motion is arriving and it has been aimed with Recenter (it
       // asks for a new aim whenever its app has been in the background).
-      var ready = controller.connected(now) && controller.calibrated;
-      // The paddle follows the phone whenever its motion is arriving, calibrated or not.
-      control = controller.connected(now) ? controller.control(now) : null;
-      if (ready && game.phase === 'idle') game.startMatch();
+      var ready = controller.connected(now) && controller.aimed;
+      if (calibrator && !ready) endCalibration();
+      // While calibrating, the paddle is shown on the spot being calibrated instead (the guide).
+      if (calibrator) guide = { at: calibrator.current().at, q: controller.q, hold: calibrator.progress() };
+      // The paddle follows the phone whenever its motion is arriving, aimed or not.
+      control = controller.connected(now) && !calibrator ? controller.control(now) : null;
+      // After a calibration the match waits a moment more, for the hand to come back to ready.
+      var playing = ready && !calibrator && now - calibratedAt >= RESUME_MS;
+      if (playing && game.phase === 'idle') game.startMatch();
       // Losing that mid-match pauses the match; getting it back carries on.
-      if (!ready && !game.paused && game.phase !== 'idle' && game.phase !== 'over') { game.paused = true; lostPhone = true; }
-      else if (ready && lostPhone) { game.paused = false; lostPhone = false; }
+      if (!playing && !game.paused && game.phase !== 'idle' && game.phase !== 'over') { game.paused = true; heldUp = true; }
+      else if (playing && heldUp) { game.paused = false; heldUp = false; }
     } else if (mode === 'keys') {
       control = keys.control(now);
     } else if (mode === 'auto') {
@@ -307,7 +397,7 @@
 
     game.update(dt, control);
     drainEvents(now);
-    renderer.draw(game, now);
+    renderer.draw(game, now, guide);
     updateHud(now);
     sendState();
     requestAnimationFrame(frame);
@@ -315,7 +405,8 @@
 
   window.pingSwing = {
     game: game, controller: controller, keys: keys, renderer: renderer,
-    mode: function () { return mode; }
+    mode: function () { return mode; },
+    calibrating: function () { return calibrator ? calibrator.step : -1; }
   };
 
   connect();

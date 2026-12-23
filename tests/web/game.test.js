@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const js = path.join(__dirname, '../../app/src/main/assets/web/js');
-for (const f of ['vec.js', 'physics.js', 'controller.js', 'game.js']) require(path.join(js, f));
+for (const f of ['vec.js', 'physics.js', 'calibrate.js', 'controller.js', 'game.js']) require(path.join(js, f));
 const PS = globalThis.PS;
 const { quat, v3, TABLE: T } = PS;
 
@@ -341,6 +341,316 @@ test('broken samples are ignored', () => {
   }
 });
 
+// ---- calibration ---------------------------------------------------------------------------
+
+const pitched = (q, up) => quat.mul(quat.fromAxisAngle([1, 0, 0], up), q);
+// One player's five positions: how the phone is turned in each (radians to the right of, and up
+// from, pointing at the screen) and where the hand is (metres from the ready position).
+const REACH = {
+  c: { yaw: 0, pitch: 0.2, hand: [0, 0, 0] },
+  f: { yaw: 0, pitch: -0.15, hand: [0, 0.02, -0.30] },
+  u: { yaw: 0, pitch: 0.9, hand: [0, 0.30, -0.05] },
+  l: { yaw: -0.7, pitch: 0.25, hand: [-0.33, 0, 0.02] },
+  r: { yaw: 0.6, pitch: 0.15, hand: [0.37, 0, 0.05] },
+};
+const tipAt = (pose) => quat.rotate(turned(pitched(FLAT, pose.pitch), pose.yaw), [0, 1, 0]);
+const spotOf = (key) => PS.CAL_STEPS.find((s) => s.key === key).at;
+
+// A hand holding the phone: feeds a controller (and a calibrator, if given) the samples of
+// holding still and of moving smoothly from one position to another. `bias` is a constant error
+// in the acceleration.
+function Hand(c, calibrator, bias) {
+  this.c = c; this.calibrator = calibrator; this.bias = bias || [0, 0, 0];
+  this.t = 0; this.pose = REACH.c;
+  this.taken = [];                     // the step count after each sample that completed a position
+}
+Hand.prototype._sample = function (pose, accel) {
+  sense(this.c, this.t, turned(pitched(FLAT, pose.pitch), pose.yaw), accel.map((a, i) => a + this.bias[i]));
+  const k = this.calibrator;
+  if (k && k.sample(this.t, this.c.tip, this.c.accel, this.c.speed, this.c.steady)) this.taken.push(k.step);
+  this.t += 10;
+};
+Hand.prototype.hold = function (ms) {
+  for (let i = 0; i < ms / 10; i++) this._sample(this.pose, [0, 0, 0]);
+  return this;
+};
+Hand.prototype.moveTo = function (to, secs) {
+  const from = this.pose, n = Math.round(secs * 100);
+  const ease = (i) => { const u = PS.clamp(i / n, 0, 1); return u * u * u * (10 - 15 * u + 6 * u * u); };
+  const mix = (a, b, i) => a + (b - a) * ease(i);
+  const hand = (i) => from.hand.map((h, k) => mix(h, to.hand[k], i));
+  for (let i = 0; i <= n; i++) {
+    const accel = [0, 1, 2].map((k) => (hand(i + 1)[k] - 2 * hand(i)[k] + hand(i - 1)[k]) * 1e4);
+    this._sample({ yaw: mix(from.yaw, to.yaw, i), pitch: mix(from.pitch, to.pitch, i) }, accel);
+  }
+  this.pose = to;
+  return this;
+};
+// How long the ready position is held: three seconds to take it up, then the hold itself.
+const READY_MS = 4500;
+
+// The whole routine: ready, forward, up, left, right, each held for a second.
+function calibrate(reach, bias) {
+  const k = new PS.Calibrator(), hand = new Hand(new PS.Controller(), k, bias);
+  hand.pose = reach.c;
+  hand.hold(READY_MS);
+  for (const key of ['f', 'u', 'l', 'r']) hand.moveTo(reach[key], 0.6).hold(1000);
+  return { k, hand };
+}
+function calibrated() {
+  const c = new PS.Controller();
+  c.setCalibration(PS.readCalibration(calibrate(REACH).k.result()));
+  return c;
+}
+
+test('calibrating takes the five positions as each is held, and measures how far the hand went', () => {
+  for (const bias of [[0, 0, 0], [0.08, -0.06, 0.07]]) {
+    const { k, hand } = calibrate(REACH, bias);
+    assert.deepEqual(hand.taken, [1, 2, 3, 4, 5]);
+    assert.ok(k.done() && !k.failed);
+    const cal = k.result();
+    for (const key of Object.keys(REACH)) {
+      assert.ok(v3.len(v3.sub(cal[key], tipAt(REACH[key]))) < 0.01, `${key}: ${cal[key]} for ${tipAt(REACH[key])}`);
+    }
+    // The hand went 0.70 m from left to right, 0.30 m up and 0.30 m forward.
+    const t = k.travel();
+    assert.ok(near(t.side, 0.70, 0.07) && near(t.up, 0.30, 0.04) && near(t.forward, 0.30, 0.04), JSON.stringify(t));
+    // The table's 1.40 m, 0.45 m and 0.55 m for those: 2.0, 1.5 and 1.83 times the hand.
+    assert.ok(near(cal.g[0], 2.0, 0.2) && near(cal.g[1], 1.5, 0.2) && near(cal.g[2], 1.83, 0.25), String(cal.g));
+    assert.deepEqual(k.unclear(), []);
+    assert.ok(PS.readCalibration(JSON.parse(JSON.stringify(cal))), 'it survives the trip to the phone and back');
+    assert.ok(JSON.stringify({ t: 'cal', v: cal }).length < 400, 'and fits in one of the page\'s messages');
+  }
+});
+
+test('once calibrated, a reach puts the paddle on its spot of the table and it stays there', () => {
+  for (const key of ['f', 'u', 'l', 'r']) {
+    const c = calibrated(), hand = new Hand(c);
+    hand.hold(500);
+    assert.ok(v3.len(v3.sub(c.control().pos, PS.PADDLE_REST)) < 0.02, `ready: ${c.control().pos}`);
+    const spot = spotOf(key), axis = key === 'f' ? 2 : key === 'u' ? 1 : 0, way = Math.sign(spot[axis] - PS.PADDLE_REST[axis]);
+    // On the way there it never goes far past the spot...
+    let past = 0;
+    const watch = hand._sample.bind(hand);
+    hand._sample = (pose, accel) => { watch(pose, accel); past = Math.max(past, (c.control().pos[axis] - spot[axis]) * way); };
+    hand.moveTo(REACH[key], 0.5);
+    assert.ok(past < 0.08, `${key}: went ${past.toFixed(2)} m past its spot`);
+    // ... and held there for five seconds, it stays on it the whole time. (Uncalibrated, it
+    // drifts back.)
+    let off = 0;
+    hand._sample = (pose, accel) => { watch(pose, accel); off = Math.max(off, v3.len(v3.sub(c.control().pos, spot))); };
+    hand.hold(5000);
+    assert.ok(off < 0.06, `${key}: wandered ${off.toFixed(2)} m from its spot ${spot}`);
+    // Back at ready, it is back at rest and stays there too.
+    hand._sample = watch;
+    hand.moveTo(REACH.c, 0.5);
+    off = 0;
+    hand._sample = (pose, accel) => { watch(pose, accel); off = Math.max(off, v3.len(v3.sub(c.control().pos, PS.PADDLE_REST))); };
+    hand.hold(3000);
+    assert.ok(off < 0.06, `${key}: back at ready, wandered ${off.toFixed(2)} m from rest`);
+
+    const plain = new PS.Controller(), other = new Hand(plain);
+    other.hold(500).moveTo(REACH[key], 0.5).hold(5000);
+    assert.ok(Math.abs(plain.control().pos[axis] - PS.PADDLE_REST[axis]) < 0.6 * Math.abs(spot[axis] - PS.PADDLE_REST[axis]),
+      `${key}: uncalibrated, the paddle rests at ${plain.control().pos}`);
+  }
+  // Half-way to a position, the paddle is about half-way to its spot.
+  const c = calibrated(), hand = new Hand(c);
+  const half = { yaw: REACH.l.yaw / 2, pitch: (REACH.c.pitch + REACH.l.pitch) / 2, hand: REACH.l.hand.map((h) => h / 2) };
+  hand.hold(500).moveTo(half, 0.4).hold(2000);
+  assert.ok(near(c.control().pos[0], -0.35, 0.08), String(c.control().pos));
+  // Up and to the right at once is both.
+  const both = { yaw: REACH.r.yaw, pitch: REACH.u.pitch, hand: [0.3, 0.3, 0] };
+  hand.moveTo(both, 0.5).hold(2000);
+  assert.ok(c.control().pos[0] > 0.3 && c.control().pos[1] > PS.PADDLE_REST[1] + 0.25, String(c.control().pos));
+});
+
+test('calibrated, the paddle follows a turn of the wrist at once, and quick moves that no turn shows', () => {
+  // The phone turned to where it points for a left reach, the hand staying put.
+  const c = calibrated(), hand = new Hand(c);
+  hand.hold(500).moveTo({ yaw: REACH.l.yaw, pitch: REACH.l.pitch, hand: [0, 0, 0] }, 0.3);
+  assert.ok(near(c.control().pos[0], -0.70, 0.06), `after the turn: ${c.control().pos}`);
+
+  // The hand pushed 0.2 m forward and held, the phone not turning: the paddle goes forward by
+  // the measured 1.83 times that (less what is let go of on the way), then lets go of the rest.
+  const d = calibrated(), push = new Hand(d);
+  push.hold(500);
+  let farthest = 0;
+  const watch = push._sample.bind(push);
+  push._sample = (pose, accel) => { watch(pose, accel); farthest = Math.max(farthest, PS.PADDLE_REST[2] - d.control().pos[2]); };
+  push.moveTo({ yaw: 0, pitch: REACH.c.pitch, hand: [0, 0, -0.2] }, 0.35).hold(4000);
+  assert.ok(farthest > 0.2 && farthest < 0.4, `pushed ${farthest.toFixed(2)} m forward`);
+  assert.ok(v3.len(v3.sub(d.control().pos, PS.PADDLE_REST)) < 0.03, `settled at ${d.control().pos}`);
+});
+
+test('a calibration is used only once the phone is aimed, and putting one in is not a swing', () => {
+  const cal = PS.readCalibration(calibrate(REACH).k.result());
+  const q = turned(pitched(FLAT, REACH.l.pitch), REACH.l.yaw);
+  const c = new PS.Controller(), plain = new PS.Controller();
+  c.setCalibration(cal);
+  for (const each of [c, plain]) each.onMotion({ ts: 0, q: quat.mul(UNFIX, q), a: [0, 0, 0] }, 0);
+  assert.deepEqual(c.control().pos, plain.control().pos);
+
+  const game = serving(8), d = new PS.Controller();
+  let hit = null;
+  for (let i = 0; i < 300 && !hit; i++) {
+    if (i === 150) d.setCalibration(cal);
+    if (i === 220) d.setCalibration(null);
+    sense(d, i * 10, q);
+    hit = playOut(game, () => d.control(), 1);
+  }
+  assert.equal(hit, null);
+  assert.equal(d.jumps, 3);
+});
+
+test('a twitch does not take a position, lost samples only restart the hold, and waiting too long gives up', () => {
+  const k = new PS.Calibrator(), hand = new Hand(new PS.Controller(), k);
+  hand.hold(2900);
+  assert.ok(k.step === 0 && k.progress() === 0 && k.getReady() > 0, 'nothing is taken while the player is getting ready');
+  hand.hold(1000);
+  assert.equal(k.step, 0, 'the first position takes longer than a second of stillness after that');
+  assert.ok(k.getReady() === 0 && k.progress() > 0.5 && k.progress() < 1);
+  hand.hold(600);
+  assert.equal(k.step, 1);
+  assert.equal(k.getReady(), 0);
+  // A small jerk of the hand, back to where it was.
+  hand.moveTo({ yaw: 0.05, pitch: 0.22, hand: [0.03, 0, 0] }, 0.2).hold(1500);
+  assert.equal(k.step, 1);
+  assert.equal(k.progress(), 0, 'and nothing shows as being held');
+  // A real move, but the stream drops out as the hold is nearly done: the hold starts over, and
+  // carrying on holding is enough. How far the hand had come is not forgotten.
+  hand.moveTo(REACH.f, 0.6).hold(600);
+  hand.t += 500;
+  hand.hold(600);
+  assert.equal(k.step, 1);
+  hand.hold(300);
+  assert.equal(k.step, 2);
+  assert.ok(near(k.spots[1][2], -0.30, 0.04), String(k.spots[1]));
+  assert.ok(k.progress() === 0 && k.current().key === 'u');
+  // Lost in the middle of a move, where the hand has got to is not known: the position is still
+  // taken by how the phone is turned, but no distance is made up for it.
+  hand.moveTo({ yaw: 0, pitch: 0.5, hand: [0, 0.15, -0.2] }, 0.3);
+  hand.t += 400;
+  hand.moveTo(REACH.u, 0.3).hold(1000);
+  assert.equal(k.step, 3);
+  assert.equal(k.spots[2], null);
+  assert.equal(k.travel().up, null);
+  hand.hold(31000);
+  assert.ok(k.failed && k.result() === null);
+});
+
+test('going back to ready between reaches is fine, and is never taken for the next position', () => {
+  const k = new PS.Calibrator(), hand = new Hand(new PS.Controller(), k, [0.08, -0.06, 0.07]);
+  hand.hold(READY_MS);
+  for (const key of ['f', 'u', 'l', 'r']) {
+    hand.moveTo(REACH[key], 0.6).hold(1000);
+    const taken = k.step;
+    hand.moveTo(REACH.c, 0.6).hold(2500);
+    assert.equal(k.step, taken, `back at ready after ${key}`);
+  }
+  assert.deepEqual(hand.taken, [1, 2, 3, 4, 5]);
+  const cal = k.result(), t = k.travel();
+  for (const key of Object.keys(REACH)) assert.ok(v3.len(v3.sub(cal[key], tipAt(REACH[key]))) < 0.01, key);
+  assert.ok(near(t.side, 0.70, 0.07) && near(t.up, 0.30, 0.04) && near(t.forward, 0.30, 0.04), JSON.stringify(t));
+  // Nor is coming back with the wrist turned a little differently, or shifting the grip while
+  // waiting at the position taken last.
+  const sloppy = new PS.Calibrator(), loose = new Hand(new PS.Controller(), sloppy);
+  loose.hold(READY_MS).moveTo(REACH.f, 0.6).hold(1000);
+  loose.moveTo(Object.assign({}, REACH.f, { pitch: REACH.f.pitch + 0.2 }), 0.3).hold(2000);
+  assert.equal(sloppy.step, 2, 'the grip shifted at forward');
+  for (const yaw of [0.18, -0.25]) {
+    loose.moveTo(Object.assign({}, REACH.c, { yaw }), 0.6).hold(2000);
+    assert.equal(sloppy.step, 2, `back at ready, turned ${yaw} rad aside`);
+    loose.moveTo(REACH.f, 0.6).hold(1500);
+    assert.equal(sloppy.step, 2, 'and forward again');
+  }
+  // A turn of the wrist alone, the hand staying put, is a position all the same.
+  const wrist = new PS.Calibrator(), flick = new Hand(new PS.Controller(), wrist);
+  flick.hold(READY_MS);
+  for (const key of ['f', 'u', 'l', 'r']) flick.moveTo(Object.assign({}, REACH[key], { hand: [0, 0, 0] }), 0.4).hold(1000);
+  assert.deepEqual(flick.taken, [1, 2, 3, 4, 5]);
+
+  // The same for a reach the phone does not turn for: forward and back, twice.
+  const straight = { yaw: 0, pitch: REACH.c.pitch, hand: [0, 0, -0.28] };
+  const again = new PS.Calibrator(), other = new Hand(new PS.Controller(), again);
+  other.hold(READY_MS).moveTo(straight, 0.5).hold(1000).moveTo(REACH.c, 0.5).hold(2000);
+  assert.equal(again.step, 2);
+  other.moveTo(straight, 0.5).hold(2000);
+  assert.equal(again.step, 2, 'forward again is the position taken last');
+  // Coming back from it a little at a time does not lose track of where the hand is.
+  for (const z of [-0.19, -0.10, 0]) other.moveTo({ yaw: 0, pitch: REACH.c.pitch, hand: [0, 0, z] }, 0.3).hold(1000);
+  assert.equal(again.step, 2);
+  other.moveTo(REACH.u, 0.6).hold(1000);
+  assert.equal(again.step, 3);
+  assert.ok(near(again.spots[2][1], 0.30, 0.04) && near(again.spots[2][2], -0.05, 0.15), String(again.spots[2]));
+});
+
+test('a slow reach is taken too', () => {
+  const k = new PS.Calibrator(), hand = new Hand(new PS.Controller(), k);
+  hand.hold(READY_MS);
+  for (const key of ['f', 'u', 'l', 'r']) hand.moveTo(REACH[key], 1.5).hold(1000);
+  assert.deepEqual(hand.taken, [1, 2, 3, 4, 5]);
+  const t = k.travel();
+  assert.ok(near(t.side, 0.70, 0.18) && near(t.up, 0.30, 0.08) && near(t.forward, 0.30, 0.08), JSON.stringify(t));
+});
+
+test('two reaches that turn the phone the same way, one farther, each still get their own spot', () => {
+  // This player lifts the tip a little reaching forward, and a lot reaching up.
+  const reach = Object.assign({}, REACH, { f: { yaw: 0, pitch: 0.4, hand: [0, 0.05, -0.30] } });
+  const cal = PS.readCalibration(calibrate(reach).k.result());
+  const at = (pose) => PS.settleSpot(cal, tipAt(pose));
+  for (const key of ['c', 'f', 'u', 'l', 'r']) {
+    assert.ok(v3.len(v3.sub(at(reach[key]), spotOf(key))) < 0.04, `${key}: ${at(reach[key])} for ${spotOf(key)}`);
+  }
+  // Lifting the tip takes the paddle forward first and then up, without a jump anywhere.
+  let before = at(reach.c);
+  for (let pitch = reach.c.pitch; pitch <= 1.2; pitch += 0.01) {
+    const now = at({ yaw: 0, pitch });
+    assert.ok(v3.len(v3.sub(now, before)) < 0.05, `jumped at pitch ${pitch.toFixed(2)}: ${before} to ${now}`);
+    before = now;
+  }
+  // Turned exactly alike for two positions, the phone cannot say which: the paddle goes between.
+  const alike = Object.assign({}, REACH, { f: { yaw: 0, pitch: 0.9, hand: [0, 0, -0.30] } });
+  const both = PS.settleSpot(PS.readCalibration(calibrate(alike).k.result()), tipAt(alike.u));
+  const mid = v3.lerp(spotOf('f'), spotOf('u'), 0.5);
+  assert.ok(v3.len(v3.sub(both, mid)) < 0.04, `${both} for ${mid}`);
+});
+
+test('a position the phone is not turned for is left out, and a calibration of nothing is refused', () => {
+  // Forward with the phone turned exactly as when ready: only the distance says it happened.
+  const straight = Object.assign({}, REACH, { f: { yaw: 0, pitch: REACH.c.pitch, hand: [0, 0, -0.25] } });
+  const { k } = calibrate(straight);
+  const cal = k.result();
+  assert.ok(cal && cal.f === undefined && cal.l && cal.r && cal.u, JSON.stringify(cal));
+  assert.deepEqual(k.unclear(), ['Forward']);
+  assert.ok(near(cal.g[2], 0.55 / 0.25, 0.25), String(cal.g));
+  const c = new PS.Controller();
+  c.setCalibration(PS.readCalibration(cal));
+  sense(c, 0, turned(pitched(FLAT, REACH.l.pitch), REACH.l.yaw));
+  assert.ok(near(c.control().pos[0], -0.70, 0.03));
+
+  // Everything in one place, the phone hardly turning and with no accelerometer.
+  const none = new PS.Calibrator();
+  let t = 0;
+  for (const yaw of [0, 0.3, 0, 0.3, 0]) {
+    for (let i = 0; i < 150; i++, t += 10) none.sample(t, tipAt({ yaw: yaw * 0.3, pitch: 0.2 }), null, 0, true);
+    for (let i = 0; i < 20; i++, t += 10) none.sample(t, tipAt({ yaw, pitch: 0.2 }), null, 3, true);
+  }
+  assert.equal(none.step, 1);
+
+  const good = JSON.stringify(calibrate(REACH).k.result());
+  for (const spoil of [
+    (v) => { delete v.c; }, (v) => { v.c = [0, 0, 0]; }, (v) => { v.l = [2, 0, 0]; }, (v) => { v.r = 'right'; },
+    (v) => { v.u = [0, 1]; }, (v) => { v.g = [1, 2]; }, (v) => { v.g = [2, 2, 50]; }, (v) => { v.g = [2, NaN, 2]; },
+    (v) => { v.f = ['0', '0', '-1']; },
+  ]) {
+    const v = JSON.parse(good);
+    spoil(v);
+    assert.equal(PS.readCalibration(v), null, JSON.stringify(v));
+  }
+  assert.equal(PS.readCalibration(null), null);
+});
+
 // ---- the paddle meeting the ball -----------------------------------------------------------
 
 const FAR = { pos: [1.3, 1.7, 2.9], q: PS.poseFromAim(0, 0), spin: 0 };
@@ -635,6 +945,38 @@ for (const level of PS.LEVEL_ORDER) {
     assert.ok(hits > points / 2, `only ${hits} player hits in ${points} points`);
   });
 }
+
+test('the ready position is taken only with the phone flat and pointing at the screen', () => {
+  // As a player holds the phone to play: upright. Nothing is taken, however still and however long.
+  const k = new PS.Calibrator(), hand = new Hand(new PS.Controller(), k);
+  hand.pose = { yaw: 0, pitch: 1.17, hand: [0, 0, 0] };          // 67 degrees up, as on a real phone
+  hand.hold(8000);
+  assert.ok(k.step === 0 && !k.pointing && k.progress() === 0 && k.getReady() === 0 && !k.failed);
+  // Laid flat it is taken, after the usual hold: the three seconds to get ready are long gone.
+  hand.moveTo(REACH.c, 0.5).hold(1000);
+  assert.ok(k.step === 0 && k.pointing && k.progress() > 0.5);
+  hand.hold(500);
+  assert.equal(k.step, 1);
+  assert.ok(k.pointing);
+  // From there on the phone is turned every which way, and that is what the positions are.
+  for (const key of ['f', 'u', 'l', 'r']) hand.moveTo(REACH[key], 0.6).hold(1000);
+  assert.ok(k.done() && k.pointing);
+  assert.deepEqual(k.unclear(), []);
+
+  // Within 30 degrees of the screen is pointing at it; further off, up or sideways, is not.
+  const taken = (pose) => { const c = new PS.Calibrator(), h = new Hand(new PS.Controller(), c); h.pose = pose; h.hold(READY_MS); return c.step; };
+  assert.equal(taken({ yaw: 0, pitch: 0.45, hand: [0, 0, 0] }), 1);
+  assert.equal(taken({ yaw: 0.3, pitch: -0.3, hand: [0, 0, 0] }), 1);
+  assert.equal(taken({ yaw: 0, pitch: 0.6, hand: [0, 0, 0] }), 0);
+  assert.equal(taken({ yaw: 0.6, pitch: 0, hand: [0, 0, 0] }), 0);
+  assert.equal(taken({ yaw: 0, pitch: -0.6, hand: [0, 0, 0] }), 0);
+
+  // A phone never pointed at the screen is given up on in the end, and says that is why.
+  const never = new PS.Calibrator(), up = new Hand(new PS.Controller(), never);
+  up.pose = { yaw: 0, pitch: 1.4, hand: [0, 0, 0] };
+  up.hold(31000);
+  assert.ok(never.failed && !never.pointing && never.step === 0);
+});
 
 test('leaving the paddle alone loses the point', () => {
   const game = new PS.Game({ rng: rng(3) });

@@ -22,7 +22,13 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
 2. Open Ping Swing on the phone, and type the address it shows into the TV's or PC's browser.
 3. Hold the phone flat like a remote, point its top edge at the screen and tap **Recenter**
    (or press Volume up). Do it again whenever the paddle on screen drifts off.
-4. Hold the phone like a paddle: the screen is the face of the blade and the top edge its tip.
+4. Tap **Calibrate** and follow the five steps on the TV: hold the phone flat with its top edge
+   pointing at the screen, as for Recenter (you get three seconds to take that up), then reach
+   forward, up, left and right as far as you would in play, holding still at each until the
+   phone buzzes. From then on those reaches of
+   yours span the table. Once is enough: the phone remembers it (tap **Calibrated ✓** to redo or
+   remove it).
+5. Hold the phone like a paddle: the screen is the face of the blade and the top edge its tip.
    The paddle on the TV moves and turns the way the phone does.
    - Point the phone to the right and the paddle goes out to the right; raise the tip and it
      goes up; move your hand and it moves with it.
@@ -38,6 +44,15 @@ within about a second; where the paddle rests depends a little on which way the 
 points. To make up for that, the bot plays the ball towards where you hold the paddle (a lot on
 Easy, little on Hard), and the ball is hit when it comes near the paddle however the paddle is
 turned.
+
+Calibrating makes up for it another way. An arm that reaches somewhere also turns the hand, so at
+each calibration position the game notes how the phone is turned there, and how far the hand
+travelled to get there. Afterwards a phone turned as in your left reach puts the paddle at the
+left edge of the table and keeps it there for as long as you hold the reach, and a quick move of
+the hand carries the paddle in proportion to your own range. It all starts from the phone lying
+flat and pointing at the screen, because every reach is told from that by how the phone has turned
+since: started from a phone held upright, forward and up have nowhere left to turn to. A reach
+during which the phone does not turn at all can only be followed for a moment, as before.
 
 **Settings** on the phone has a slider for every number behind this (how far the paddle moves, how
 long a move is held, the size of the hit zone, the swing speed for full power, how much the ball
@@ -68,8 +83,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Tests
 
-Game logic (physics, rules, recenter maths, phone motion to paddle, the paddle meeting the ball,
-whole simulated matches):
+Game logic (physics, rules, recenter maths, phone motion to paddle, calibration, the paddle
+meeting the ball, whole simulated matches):
 
 ```bash
 node --test tests/web/game.test.js
@@ -81,8 +96,9 @@ The phone's web server:
 ./gradlew :app:testDebugUnitTest
 ```
 
-`tests/e2e/keyboard-play.js` plays the page in Chrome; `tests/e2e/phone-link.js` drives the app on
-an emulator and the page together. Both need Playwright on `NODE_PATH`.
+`tests/e2e/keyboard-play.js` plays the page in Chrome; `tests/e2e/calibrate.js` takes it through a
+calibration with a made-up phone; `tests/e2e/phone-link.js` drives the app on an emulator and the
+page together. All three need Playwright on `NODE_PATH`.
 
 ## Layout
 
@@ -93,4 +109,5 @@ an emulator and the page together. Both need Playwright on `NODE_PATH`.
 | `app/src/main/assets/web/js/physics.js` | Ball flight, bounces, shot solvers, level settings |
 | `app/src/main/assets/web/js/game.js` | Rules, serving, the bot, the paddle meeting the ball |
 | `app/src/main/assets/web/js/controller.js` | Phone motion to where the paddle is and how it is turned |
+| `app/src/main/assets/web/js/calibrate.js` | Calibration: taking the player's reach, and the paddle's place for a phone turned like it |
 | `app/src/main/assets/web/js/render.js` | Drawing |

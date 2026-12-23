@@ -26,8 +26,8 @@ import android.widget.Toast
 import java.util.Locale
 
 /**
- * The controller screen: Recenter, the game buttons, the score, the address for the TV, and the
- * settings. The paddle itself lives in [PaddleService], which keeps going with the screen off.
+ * The controller screen: Recenter, the game buttons, the score, the address for the TV, Calibrate
+ * and the settings. The paddle itself lives in [PaddleService], which keeps going with the screen off.
  */
 class MainActivity : Activity() {
 
@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var pauseButton: Button
     private lateinit var levelButton: Button
     private lateinit var newGameButton: Button
+    private lateinit var calibrateButton: Button
 
     private val main = Handler(Looper.getMainLooper())
     private var paddle: PaddleService? = null
@@ -85,9 +86,11 @@ class MainActivity : Activity() {
         pauseButton = findViewById(R.id.pause)
         levelButton = findViewById(R.id.level)
         newGameButton = findViewById(R.id.new_game)
+        calibrateButton = findViewById(R.id.calibrate)
 
         findViewById<Button>(R.id.recenter).setOnClickListener { recenter() }
         findViewById<Button>(R.id.settings).setOnClickListener { showSettings() }
+        calibrateButton.setOnClickListener { calibrate() }
         pauseButton.setOnClickListener { paddle?.command("pause") }
         newGameButton.setOnClickListener { paddle?.command("restart") }
         levelButton.setOnClickListener {
@@ -145,6 +148,26 @@ class MainActivity : Activity() {
     private fun recenter() {
         val complaint = paddle?.recenter() ?: return
         Toast.makeText(this, complaint, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * Starts the calibration, which the TV then leads the player through (or stops the one under
+     * way). With a calibration already kept, asks first whether to make a new one or drop it.
+     */
+    private fun calibrate() {
+        val p = paddle ?: return
+        when {
+            p.game.calStep >= 0 -> p.command("calibrate")
+            p.displays == 0 || !p.aimed -> Toast.makeText(this, R.string.toast_calibrate_first, Toast.LENGTH_SHORT).show()
+            p.calibration == null -> p.command("calibrate")
+            else -> AlertDialog.Builder(this)
+                .setTitle(R.string.calibrated)
+                .setItems(arrayOf(getString(R.string.calibrate_again), getString(R.string.calibrate_remove))) { _, which ->
+                    if (which == 0) paddle?.command("calibrate") else paddle?.clearCalibration()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     /** A slider for every setting in web/tuning.json. Changes reach the TV as the slider moves. */
@@ -232,6 +255,7 @@ class MainActivity : Activity() {
                 url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
                 !connected -> R.string.hint_open_address
                 !aimed -> R.string.hint_recenter
+                game.calStep >= 0 -> R.string.hint_calibrating
                 game.paused -> R.string.hint_paused
                 game.phase == "over" -> if (game.winner == "player") R.string.hint_won else R.string.hint_lost
                 game.phase == "serve" && game.server == "player" -> R.string.hint_serve
@@ -245,6 +269,13 @@ class MainActivity : Activity() {
         pauseButton.setText(if (game.paused) R.string.resume else R.string.pause)
         newGameButton.isEnabled = canPlay
         levelButton.isEnabled = connected
+        calibrateButton.setText(
+            when {
+                game.calStep >= 0 -> R.string.calibrate_stop
+                p?.calibration != null -> R.string.calibrated
+                else -> R.string.calibrate
+            }
+        )
         levelButton.text = getString(
             R.string.level,
             getString(
