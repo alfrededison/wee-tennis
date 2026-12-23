@@ -302,8 +302,12 @@ class PaddleService : Service() {
             }
             override fun onDisplaysChanged(count: Int) = onServer { displays = count }
 
-            // A page that has just connected knows none of the player's settings.
-            override fun welcome(): List<String> = allTuning() + Protocol.calibration(calibration)
+            private val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+
+            // A page that has just connected knows none of the player's settings, and may be one
+            // left open since before the app was last updated.
+            override fun welcome(): List<String> =
+                listOf(Protocol.app(installed)) + allTuning() + Protocol.calibration(calibration)
 
             override fun onBadMessage(error: RuntimeException) {
                 Log.w(TAG, "Dropped a message from the game page", error)

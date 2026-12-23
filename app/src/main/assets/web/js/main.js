@@ -6,6 +6,7 @@
 //                 {t:'cmd', c:'calibrate'}   start calibrating, or stop if under way
 //                 {t:'cmd', c:'cal', v: calibration or null}   the one the phone keeps (calibrate.js)
 //                 {t:'cmd', c:'range'}   start a range test (rangetest.js), or stop the one under way
+//                 {t:'cmd', c:'app', v: id}   which installation of the app this is, on connecting
 // Page -> phone:  {t:'state', phase, you, bot, server, level, paused, winner, cal, test}
 //                   cal: the calibration position being waited for (0..), or -1
 //                   test: the range test spot being waited for (0..), or -1
@@ -54,6 +55,7 @@
   var toast = '', toastUntil = 0;
   var restartAt = 0;
   var RESUME_MS = 3000;
+  var appId = null;               // the installation of the phone app this page came from
 
   // ---- phone link ----------------------------------------------------------------------------
 
@@ -192,6 +194,10 @@
       } else {
         showNotice('Recenter first', 'Point your phone at this screen and tap RECENTER, then calibrate', 4000);
       }
+    } else if (m.c === 'app') {
+      // The app has been updated while this page was open: get the page that goes with it.
+      if (appId !== null && m.v !== appId) location.reload();
+      appId = m.v;
     } else if (m.c === 'cal') {
       useCalibration(m.v);
     } else if (m.c === 'range') {
