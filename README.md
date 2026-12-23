@@ -86,6 +86,20 @@ Needs the Android SDK (platform 36) and JDK 17 or newer.
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Release
+
+A release is signed with a key of its own, which stays out of the project. Make it once, choosing a
+password (at least six characters), then put the same password in the Keychain; both commands ask for it:
+
+```bash
+keytool -genkeypair -keystore ~/.android/ping-swing-release.jks -alias ping-swing -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Ping Swing"
+security add-generic-password -U -a ping-swing -s ping-swing-release -w
+```
+
+Then `./gradlew :app:assembleRelease` gives `dist/ping-swing-<version>.apk`. Keep a
+copy of the keystore and its password somewhere safe: an update has to be signed with the same key.
+On another system, set `PING_SWING_KEYSTORE` and `PING_SWING_KEYSTORE_PASSWORD` instead.
+
 ## Tests
 
 Game logic (physics, rules, recenter maths, phone motion to paddle, calibration, the range test,
