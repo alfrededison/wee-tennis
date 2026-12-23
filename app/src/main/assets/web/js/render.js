@@ -81,7 +81,8 @@
 
   // game: PS.Game; now: ms. guide: while calibrating, {at: the spot being calibrated, q: how the
   // phone is turned, hold: 0..1 how long it has been held still}; it is drawn in place of the
-  // player's paddle.
+  // player's paddle. In a range test, {at: the spot to take the paddle to, hold, target: true};
+  // that is drawn as well as the paddle.
   Renderer.prototype.draw = function (game, now, guide) {
     var self = this;
     this._hall();
@@ -91,10 +92,11 @@
     var items = [
       { z: game.ai.z - 0.5, draw: function () { self._bot(game, now); } },
       { z: game.ball.p[2], draw: function () { self._ball(game); } },
-      { z: 0, draw: function () { self._net(); } },
-      guide ? { z: guide.at[2] + 0.02, draw: function () { self._guide(guide, now); } }
-        : { z: game.player.pos[2] + 0.02, draw: function () { self._playerPaddle(game); } }
+      { z: 0, draw: function () { self._net(); } }
     ];
+    if (!guide || guide.target) items.push({ z: game.player.pos[2] + 0.02, draw: function () { self._playerPaddle(game); } });
+    // A range test's spot goes in front of everything: it has to be seen through the paddle.
+    if (guide) items.push({ z: guide.target ? Infinity : guide.at[2] + 0.02, draw: function () { self._guide(guide, now); } });
     items.sort(function (a, b) { return a.z - b.z; });
     for (var i = 0; i < items.length; i++) items[i].draw();
     this._flashes(now);
@@ -288,28 +290,42 @@
     g.globalAlpha = 1;
   };
 
-  // The player's paddle is drawn exactly where the game has it; its shadow on the table or the
-  // floor is what shows how far forward it is.
-  Renderer.prototype._playerPaddle = function (game) {
-    var g = this.g, pl = game.player, p = pl.pos;
+  // The shadow something at p throws on the table or the floor, which is what shows how far
+  // forward it is.
+  Renderer.prototype._shadow = function (p, fill) {
+    var g = this.g;
     var onTable = Math.abs(p[0]) < HALF_W && Math.abs(p[2]) < HALF_L && p[1] >= T.H;
     var ground = [p[0], onTable ? T.H + 0.002 : 0.002, p[2]];
-    if (!this._behindTable(ground)) {
-      var s = this.project(ground);
-      g.beginPath();
-      g.ellipse(s[0], s[1], 0.11 * s[2], 0.04 * s[2], 0, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(0,0,0,0.28)';
-      g.fill();
-    }
+    if (this._behindTable(ground)) return;
+    var s = this.project(ground);
+    g.beginPath();
+    g.ellipse(s[0], s[1], 0.11 * s[2], 0.04 * s[2], 0, 0, Math.PI * 2);
+    g.fillStyle = fill;
+    g.fill();
+  };
+
+  // The player's paddle is drawn exactly where the game has it.
+  Renderer.prototype._playerPaddle = function (game) {
+    var pl = game.player, p = pl.pos;
+    this._shadow(p, 'rgba(0,0,0,0.28)');
     this._paddle(p, pl.q, 1.25, '#e2483d', '#23262e', 0.78);   // the ball stays visible through it
   };
 
   // The spot being calibrated: the paddle as the phone is turned, in a ring that fills as the
-  // phone is held still.
+  // phone is held still. Or the spot of a range test: the ring alone, with a shadow of its own to
+  // show how far forward it is, filling as the paddle stays in it.
   Renderer.prototype._guide = function (guide, now) {
     var g = this.g, c = this.project(guide.at);
     var r = (0.19 + 0.012 * Math.sin(now / 260)) * c[2];
-    this._paddle(guide.at, guide.q, 1.25, '#e2483d', '#23262e', 0.9);
+    if (guide.target) {
+      this._shadow(guide.at, 'rgba(141,240,176,0.35)');
+      g.beginPath();
+      g.arc(c[0], c[1], r, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(141,240,176,0.16)';
+      g.fill();
+    } else {
+      this._paddle(guide.at, guide.q, 1.25, '#e2483d', '#23262e', 0.9);
+    }
     g.lineWidth = Math.max(3, 0.02 * c[2]);
     g.beginPath();
     g.arc(c[0], c[1], r, 0, Math.PI * 2);

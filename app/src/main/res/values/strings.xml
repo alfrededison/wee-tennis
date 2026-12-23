@@ -23,6 +23,7 @@
     <string name="hint_open_address">Open the address below in the browser of your TV or PC.</string>
     <string name="hint_recenter">Point the top of the phone at the TV and tap Recenter.</string>
     <string name="hint_calibrating">Calibrating: follow the steps on the TV. The phone buzzes as each position is taken, and twice at the end.</string>
+    <string name="hint_range_test">Range test: take the paddle into each ring on the TV and hold it there. The phone buzzes when it is in.</string>
     <string name="hint_paused">Paused.</string>
     <string name="hint_serve">Your serve: swing the paddle through the ball</string>
     <string name="hint_play">The paddle on the TV follows your phone. Swing it through the ball.</string>
@@ -39,6 +40,8 @@
     <string name="calibrate_stop">Stop calibrating</string>
     <string name="calibrate_again">Calibrate again</string>
     <string name="calibrate_remove">Remove the calibration</string>
+    <string name="range_test">Test range</string>
+    <string name="range_test_stop">Stop test</string>
 
     <string name="settings">Settings</string>
     <string name="settings_done">Done</string>

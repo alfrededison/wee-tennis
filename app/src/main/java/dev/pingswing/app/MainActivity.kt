@@ -26,8 +26,8 @@ import android.widget.Toast
 import java.util.Locale
 
 /**
- * The controller screen: Recenter, the game buttons, the score, the address for the TV, Calibrate
- * and the settings. The paddle itself lives in [PaddleService], which keeps going with the screen off.
+ * The controller screen: Recenter, the game buttons, the score, the address for the TV, Calibrate,
+ * Test range and the settings. The paddle itself lives in [PaddleService], which keeps going with the screen off.
  */
 class MainActivity : Activity() {
 
@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var levelButton: Button
     private lateinit var newGameButton: Button
     private lateinit var calibrateButton: Button
+    private lateinit var rangeButton: Button
 
     private val main = Handler(Looper.getMainLooper())
     private var paddle: PaddleService? = null
@@ -91,6 +92,8 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.recenter).setOnClickListener { recenter() }
         findViewById<Button>(R.id.settings).setOnClickListener { showSettings() }
         calibrateButton.setOnClickListener { calibrate() }
+        rangeButton = findViewById(R.id.range_test)
+        rangeButton.setOnClickListener { testRange() }
         pauseButton.setOnClickListener { paddle?.command("pause") }
         newGameButton.setOnClickListener { paddle?.command("restart") }
         levelButton.setOnClickListener {
@@ -167,6 +170,19 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
+        }
+    }
+
+    /**
+     * Starts a range test, in which the TV shows spots to take the paddle to (or stops the one
+     * under way).
+     */
+    private fun testRange() {
+        val p = paddle ?: return
+        if (p.game.testStep < 0 && (p.displays == 0 || !p.aimed)) {
+            Toast.makeText(this, R.string.toast_calibrate_first, Toast.LENGTH_SHORT).show()
+        } else {
+            p.command("range")
         }
     }
 
@@ -256,6 +272,7 @@ class MainActivity : Activity() {
                 !connected -> R.string.hint_open_address
                 !aimed -> R.string.hint_recenter
                 game.calStep >= 0 -> R.string.hint_calibrating
+                game.testStep >= 0 -> R.string.hint_range_test
                 game.paused -> R.string.hint_paused
                 game.phase == "over" -> if (game.winner == "player") R.string.hint_won else R.string.hint_lost
                 game.phase == "serve" && game.server == "player" -> R.string.hint_serve
@@ -276,6 +293,8 @@ class MainActivity : Activity() {
                 else -> R.string.calibrate
             }
         )
+        rangeButton.setText(if (game.testStep >= 0) R.string.range_test_stop else R.string.range_test)
+        rangeButton.isEnabled = game.calStep < 0
         levelButton.text = getString(
             R.string.level,
             getString(

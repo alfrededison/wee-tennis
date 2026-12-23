@@ -151,6 +151,13 @@
             android:text="@string/calibrate" />
 
         <Button
+            android:id="@+id/range_test"
+            style="@style/SmallButton"
+            android:layout_height="48dp"
+            android:layout_marginEnd="8dp"
+            android:text="@string/range_test" />
+
+        <Button
             android:id="@+id/settings"
             style="@style/SmallButton"
             android:layout_height="48dp"

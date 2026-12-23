@@ -5,9 +5,12 @@
 //                 {t:'cmd', c:'tune', k: key of PS.TUNING, v: number}   a setting on the phone
 //                 {t:'cmd', c:'calibrate'}   start calibrating, or stop if under way
 //                 {t:'cmd', c:'cal', v: calibration or null}   the one the phone keeps (calibrate.js)
-// Page -> phone:  {t:'state', phase, you, bot, server, level, paused, winner, cal}
+//                 {t:'cmd', c:'range'}   start a range test (rangetest.js), or stop the one under way
+// Page -> phone:  {t:'state', phase, you, bot, server, level, paused, winner, cal, test}
 //                   cal: the calibration position being waited for (0..), or -1
-//                 {t:'hit', p}   the player's paddle met the ball (the phone buzzes)
+//                   test: the range test spot being waited for (0..), or -1
+//                 {t:'hit', p}   the player's paddle met the ball, or got to a range test spot
+//                                (the phone buzzes)
 //                 {t:'point', won}
 //                 {t:'cal', v: calibration}   a calibration has just been made, for the phone to keep
 (function () {
@@ -40,9 +43,10 @@
   // Who is moving the paddle: null (nobody yet), 'phone', 'keys' (mouse + Space) or 'auto' (demo).
   var mode = 'auto' in params ? 'auto' : null;
   var socket = null;
-  var heldUp = false;             // the match was paused because the phone went quiet or is calibrating
+  var heldUp = false;             // the match was paused because the phone went quiet, or is calibrating or being tested
   var calibrator = null;          // a calibration under way (PS.Calibrator)
-  var calibratedAt = -Infinity;   // when the last one ended, with the arm wherever that left it
+  var rangeTest = null;           // a range test under way (PS.RangeTest)
+  var calibratedAt = -Infinity;   // when the last of either ended, with the arm wherever that left it
   var calText = 'null';           // the calibration in use, as the phone sent it
   var notice = null, noticeUntil = 0;   // [title, sub] shown over the game for a moment
   var tuneToasts = false;         // show a setting that the phone changes
@@ -96,11 +100,27 @@
     calibratedAt = performance.now();
   }
 
+  function endRangeTest() {
+    rangeTest = null;
+    calibratedAt = performance.now();
+  }
+
   function useCalibration(raw) {
     var text = JSON.stringify(raw === undefined ? null : raw);
     if (text === calText) return;
     calText = text;
     controller.setCalibration(PS.readCalibration(raw));
+    // Its spots were those of the calibration there was.
+    if (rangeTest) { endRangeTest(); showNotice('Range test stopped', 'The calibration changed', RESUME_MS); }
+  }
+
+  // The last spot is done with: say how it went.
+  function finishRangeTest() {
+    var s = rangeTest.summary();
+    endRangeTest();
+    var sub = s.missed.length ? 'Not reached: ' + s.missed.join(', ')
+      : 'The paddle got to every spot \u00b7 ' + s.took.toFixed(1) + ' s each';
+    showNotice('Range test: ' + s.reached + ' of ' + s.total, sub, 7000);
   }
 
   // The last position has been taken: put the calibration to use and give it to the phone to keep.
@@ -148,18 +168,19 @@
     if (m.c === 'level') {
       game.setLevel(m.v);
     } else if (m.c === 'pause') {
-      if (!calibrator && game.phase !== 'idle' && game.phase !== 'over') {
+      if (!calibrator && !rangeTest && game.phase !== 'idle' && game.phase !== 'over') {
         // Resume tapped while the match waits for the hand after a calibration: no more waiting.
         if (heldUp) calibratedAt = -Infinity;
         game.paused = !game.paused; heldUp = false;
       }
     } else if (m.c === 'restart') {
-      if (mode === 'phone' && controller.aimed && !calibrator) game.startMatch();
+      if (mode === 'phone' && controller.aimed && !calibrator && !rangeTest) game.startMatch();
     } else if (m.c === 'recenter') {
       toast = 'Recentered'; toastUntil = performance.now() + 1500;
       // The positions taken so far were measured from where the screen used to be.
       if (calibrator) calibrator = new PS.Calibrator();
     } else if (m.c === 'calibrate') {
+      rangeTest = null;             // a calibration takes the place of a test
       if (calibrator) {
         endCalibration();
         showNotice('Calibration cancelled', '', RESUME_MS);
@@ -171,6 +192,22 @@
       }
     } else if (m.c === 'cal') {
       useCalibration(m.v);
+    } else if (m.c === 'range') {
+      if (rangeTest) {
+        endRangeTest();
+        showNotice('Range test stopped', '', RESUME_MS);
+      } else if (calibrator) {
+        // One thing at a time: the calibration goes on.
+      } else if (mode === 'phone' && controller.aimed) {
+        rangeTest = new PS.RangeTest(controller.cal, null, controller.pos);
+        noticeUntil = 0;
+        if (rangeTest.done()) {
+          endRangeTest();
+          showNotice('Nothing to test', 'The calibration takes the paddle nowhere. Calibrate again', 4000);
+        }
+      } else {
+        showNotice('Recenter first', 'Point your phone at this screen and tap RECENTER, then test', 4000);
+      }
     } else if (m.c === 'tune') {
       if (!tunedHere[m.k] && PS.TUNING[m.k] !== m.v && PS.tune(m.k, m.v) && tuneToasts) {
         toast = m.k + ' ' + m.v; toastUntil = performance.now() + 1500;
@@ -271,6 +308,11 @@
         if (!calibrator.pointing && wait === 0) say = 'Not yet: lay the phone flat and point its top edge at the screen';
         return ['Calibrate ' + (calibrator.step + 1) + '/' + PS.CAL_STEPS.length + ' \u00b7 ' + step.name, say];
       }
+      if (rangeTest) {
+        var left = Math.ceil(rangeTest.left());
+        return ['Range test ' + (rangeTest.index + 1) + '/' + rangeTest.total,
+          'Take the paddle into the ring and hold it there' + (left <= 3 ? ' \u00b7 ' + left : '')];
+      }
     }
     if (now < noticeUntil) return notice;
     if (game.paused) return ['Paused', mode === 'phone' ? 'Tap RESUME on the phone' : 'Press P to carry on'];
@@ -315,7 +357,7 @@
     var b = bannerText(now);
     setFlag('banner', 'hidden', !b, setHidden);
     if (b) { setText('banner-title', b[0]); setText('banner-sub', b[1]); }
-    setFlag('banner', 'small', !!b && (!!calibrator || (game.phase === 'serve' && !game.paused && mode !== null)),
+    setFlag('banner', 'small', !!b && (!!calibrator || !!rangeTest || (game.phase === 'serve' && !game.paused && mode !== null)),
       toggleClass('small'));
 
     setFlag('power', 'hidden', now - powerAt > 1600, setHidden);
@@ -327,7 +369,7 @@
     var s = {
       t: 'state', phase: game.phase, you: game.score.player, bot: game.score.ai,
       server: game.server, level: game.levelKey, paused: game.paused, winner: game.winner,
-      cal: calibrator ? calibrator.step : -1
+      cal: calibrator ? calibrator.step : -1, test: rangeTest ? rangeTest.index : -1
     };
     var text = JSON.stringify(s);
     if (text === lastState) return;
@@ -378,12 +420,21 @@
       // asks for a new aim whenever its app has been in the background).
       var ready = controller.connected(now) && controller.aimed;
       if (calibrator && !ready) endCalibration();
+      if (rangeTest && !ready) endRangeTest();
       // While calibrating, the paddle is shown on the spot being calibrated instead (the guide).
       if (calibrator) guide = { at: calibrator.current().at, q: controller.q, hold: calibrator.progress() };
       // The paddle follows the phone whenever its motion is arriving, aimed or not.
       control = controller.connected(now) && !calibrator ? controller.control(now) : null;
-      // After a calibration the match waits a moment more, for the hand to come back to ready.
-      var playing = ready && !calibrator && now - calibratedAt >= RESUME_MS;
+      // In a range test the paddle is the player's own, and the spot to take it to is shown too.
+      if (rangeTest) {
+        var went = rangeTest.update(dt, control && control.pos);
+        if (went === 'reached') { sound.table(); send({ t: 'hit', p: 0.3 }); }
+        else if (went === 'missed') sound.net();
+        if (rangeTest.done()) finishRangeTest();
+        else guide = { at: rangeTest.target, hold: rangeTest.progress(), target: true };
+      }
+      // After a calibration or a test the match waits a moment more, for the hand to come back to ready.
+      var playing = ready && !calibrator && !rangeTest && now - calibratedAt >= RESUME_MS;
       if (playing && game.phase === 'idle') game.startMatch();
       // Losing that mid-match pauses the match; getting it back carries on.
       if (!playing && !game.paused && game.phase !== 'idle' && game.phase !== 'over') { game.paused = true; heldUp = true; }
@@ -406,7 +457,8 @@
   window.pingSwing = {
     game: game, controller: controller, keys: keys, renderer: renderer,
     mode: function () { return mode; },
-    calibrating: function () { return calibrator ? calibrator.step : -1; }
+    calibrating: function () { return calibrator ? calibrator.step : -1; },
+    rangeTest: function () { return rangeTest; }
   };
 
   connect();

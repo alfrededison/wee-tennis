@@ -13,7 +13,7 @@ internal object Protocol {
         append('}')
     }
 
-    /** A button press: pause, restart, recenter, calibrate, or level with the level's key as [value]. */
+    /** A button press: pause, restart, recenter, calibrate, range, or level with the level's key as [value]. */
     fun command(name: String, value: String? = null): String =
         if (value == null) "{\"t\":\"cmd\",\"c\":\"$name\"}" else "{\"t\":\"cmd\",\"c\":\"$name\",\"v\":\"$value\"}"
 

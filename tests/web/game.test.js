@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const js = path.join(__dirname, '../../app/src/main/assets/web/js');
-for (const f of ['vec.js', 'physics.js', 'calibrate.js', 'controller.js', 'game.js']) require(path.join(js, f));
+for (const f of ['vec.js', 'physics.js', 'calibrate.js', 'controller.js', 'rangetest.js', 'game.js']) require(path.join(js, f));
 const PS = globalThis.PS;
 const { quat, v3, TABLE: T } = PS;
 
@@ -976,6 +976,137 @@ test('the ready position is taken only with the phone flat and pointing at the s
   up.pose = { yaw: 0, pitch: 1.4, hand: [0, 0, 0] };
   up.hold(31000);
   assert.ok(never.failed && !never.pointing && never.step === 0);
+});
+
+// ---- range test ----------------------------------------------------------------------------
+
+// A calibration made on a real phone, with every position clearly turned for.
+const REAL_CAL = { c: [0.0053, 0.108, -0.9941], f: [0.0114, 0.9988, -0.0479], u: [0.0134, 0.961, 0.2764],
+  l: [-0.8611, 0.3393, 0.3788], r: [0.9366, 0.3502, 0.0113], g: [1.13, 1.6, 1.34] };
+const apart = (a, b) => v3.len(v3.sub(a, b));
+// The pose of a phone whose top edge points along `tip`, the hand staying where it is.
+const poseFor = (tip) => ({ yaw: Math.atan2(tip[0], -tip[2]), pitch: Math.asin(PS.clamp(tip[1], -1, 1)), hand: [0, 0, 0] });
+
+test('a range test asks for spots the paddle can be held at, and a held paddle gets to every one', () => {
+  for (const raw of [REAL_CAL, calibrate(REACH).k.result(), null]) {
+    const cal = PS.readCalibration(raw), c = new PS.Controller();
+    if (cal) c.setCalibration(cal);
+    const t = new PS.RangeTest(cal, rng(11)), hand = new Hand(c);
+    hand.pose = poseFor(cal ? cal.c : [0, 0, -1]);
+    hand.hold(500);
+    assert.equal(t.total, 8);
+    let went = null, last = PS.PADDLE_REST;
+    const turn = hand._sample;
+    hand._sample = function (pose, accel) { turn.call(this, pose, accel); went = t.update(0.01, c.control(this.t).pos) || went; };
+    for (let n = 0; n < 8; n++) {
+      const at = t.target, where = `${raw ? 'calibrated' : 'plain'}, spot ${n} at ${at.map((x) => x.toFixed(2))}`;
+      assert.equal(t.index, n);
+      assert.ok(near(v3.len(t.tip), 1, 1e-9), where);
+      assert.ok(apart(at, PS.PADDLE_REST) >= 0.22 && apart(at, last) >= 0.22, where);
+      assert.ok(Math.abs(at[0]) <= 0.95 && at[1] >= T.H + 0.06 && at[1] <= T.H + 0.8 && at[2] >= T.L / 2 - 0.4, where);
+      // Turning the phone the way the spot was picked for takes the paddle there, and it stays.
+      went = null;
+      hand.moveTo(poseFor(t.tip), 0.5);
+      for (let i = 0; i < 25 && !went; i++) hand.hold(100);
+      assert.equal(went, 'reached', where);
+      assert.ok(t.results[n].reached && t.results[n].took < 2.5 && t.results[n].nearest < 0.13, `${where}: ${JSON.stringify(t.results[n])}`);
+      last = at;
+    }
+    assert.ok(t.done() && t.target === null);
+    const s = t.summary();
+    assert.deepEqual([s.reached, s.total, s.missed], [8, 8, []]);
+    assert.ok(s.took > 0.5 && s.took < 2.5);
+    assert.equal(t.update(0.01, PS.PADDLE_REST), null, 'nothing more is asked for');
+  }
+});
+
+test('a range test spot wants the paddle held on it, and is given up on after a while', () => {
+  const t = new PS.RangeTest(PS.readCalibration(REAL_CAL), rng(5));
+  const first = t.target, away = v3.add(first, [0, 0, 0.5]);
+  const run = (secs, pos) => { let went = null; for (let i = 0; i < secs * 60 && !went; i++) went = t.update(1 / 60, pos); return went; };
+  // A swing that passes through the spot is not it.
+  assert.equal(run(0.3, first), null);
+  assert.ok(t.progress() > 0.5 && t.progress() < 1);
+  assert.equal(run(1, away), null);
+  assert.equal(t.progress(), 0);
+  // Just outside the ring is not on it; a tremble out of it and back costs a little, not everything.
+  assert.equal(run(1, v3.add(first, [0.15, 0, 0])), null);
+  assert.equal(run(0.4, v3.add(first, [0.1, 0, 0])), null);
+  assert.equal(run(0.05, away), null);
+  assert.equal(run(0.3, first), 'reached');
+  assert.equal(t.index, 1);
+  assert.notDeepEqual(t.target, first);
+  // A paddle that never gets there (or is nowhere at all) is waited for, counted down, then let go.
+  assert.equal(run(7.5, PS.PADDLE_REST), null);
+  assert.ok(t.left() > 0 && t.left() <= 0.6, String(t.left()));
+  assert.equal(run(1, null), 'missed');
+  assert.equal(t.index, 2);
+  assert.deepEqual([t.results[1].reached, t.results[1].nearest > 0.2], [false, true]);
+  while (!t.done()) run(9, PS.PADDLE_REST);
+  const s = t.summary();
+  assert.deepEqual([s.reached, s.total], [1, 8]);
+  assert.ok(s.missed.length >= 2 && s.missed.length <= 7 && new Set(s.missed).size === s.missed.length, String(s.missed));
+  assert.ok(s.missed.every((w) => /^(high|forward|left|right)( (forward|left|right))*$/.test(w)), String(s.missed));
+
+  const R = PS.PADDLE_REST;
+  assert.equal(PS.whereFromReady(R), 'near ready');
+  assert.deepEqual(['f', 'u', 'l', 'r'].map((k) => PS.whereFromReady(spotOf(k))), ['forward', 'high', 'left', 'right']);
+  assert.equal(PS.whereFromReady([R[0] - 0.4, R[1] + 0.3, R[2] - 0.3]), 'high forward left');
+
+  // A calibration in which no position could be told from ready has nothing to test.
+  const none = new PS.RangeTest(PS.readCalibration({ c: [0, 0, -1] }), rng(1));
+  assert.ok(none.total === 0 && none.done() && none.target === null);
+  assert.equal(none.update(1, R), null);
+});
+
+test('a range test never asks for a spot the paddle is on already', () => {
+  // Calibrations with one line to them: forward and up turn this phone the same way, and in the
+  // others only one reach could be told from ready. The spots all lie on one short stretch.
+  const some = (keys) => { const raw = { c: REAL_CAL.c }; for (const k of keys) raw[k] = REAL_CAL[k]; return raw; };
+  for (const keys of ['fu', 'u', 'f', 'l', 'lr', 'fulr']) {
+    const cal = PS.readCalibration(some(keys.split('')));
+    let nearest = Infinity;
+    for (let seed = 1; seed <= 200; seed++) {
+      const t = new PS.RangeTest(cal, rng(seed));
+      let paddle = PS.PADDLE_REST, parked = null;
+      while (!t.done()) {
+        const at = t.target;
+        nearest = Math.min(nearest, apart(at, paddle));
+        assert.deepEqual(at, PS.keepInReach(PS.settleSpot(cal, t.tip).slice()));
+        // Every third spot is left alone, the paddle staying on the one before it: the spot
+        // after that must not come up there, where it would be reached without moving.
+        if (t.index % 3 === 2) {
+          for (let i = 0; i < 90 && t.target === at; i++) t.update(0.1, paddle);
+          assert.ok(!t.results[t.results.length - 1].reached, `${keys}, seed ${seed}: reached without going there`);
+          parked = paddle;
+          continue;
+        }
+        assert.equal(t.update(0.1, paddle), null);
+        for (let i = 0; i < 20 && t.target === at; i++) t.update(0.1, at);
+        assert.ok(t.target !== at && t.results[t.results.length - 1].reached, `${keys}, seed ${seed}`);
+        paddle = at;
+      }
+      assert.ok(parked && t.summary().reached === 6, `${keys}, seed ${seed}: ${JSON.stringify(t.summary())}`);
+    }
+    assert.ok(nearest >= 0.2, `${keys}: a spot came up ${nearest.toFixed(2)} m from the paddle`);
+  }
+
+  // The first spot too: a test begun with the paddle held out somewhere starts somewhere else.
+  const cal = PS.readCalibration(REAL_CAL);
+  for (let seed = 1; seed <= 200; seed++) {
+    const held = new PS.RangeTest(cal, rng(seed)).target;       // where an earlier test happened to begin
+    const t = new PS.RangeTest(cal, rng(seed), held);
+    assert.ok(apart(t.target, held) >= 0.2, `seed ${seed}: began ${apart(t.target, held).toFixed(2)} m from the paddle`);
+  }
+
+  // Left and right that turn the phone alike are one reach that ends where it starts: every spot
+  // would be the ready position, where the paddle is. That is nothing to test, not eight spots got to.
+  const unit = (v) => v3.scale(v, 1 / v3.len(v));
+  const alike = PS.readCalibration({ c: [0, 0, -1], l: unit([-0.08, 0.5, -0.85]), r: unit([0.08, 0.5, -0.85]) });
+  const none = new PS.RangeTest(alike, rng(2));
+  assert.ok(none.total === 0 && none.done() && none.target === null && none.tip === null);
+  assert.equal(none.update(1, PS.PADDLE_REST), null);
+  assert.deepEqual([none.summary().reached, none.summary().total], [0, 0]);
 });
 
 test('leaving the paddle alone loses the point', () => {

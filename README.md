@@ -27,7 +27,9 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    forward, up, left and right as far as you would in play, holding still at each until the
    phone buzzes. From then on those reaches of
    yours span the table. Once is enough: the phone remembers it (tap **Calibrated ✓** to redo or
-   remove it).
+   remove it). To see that the paddle goes where you mean it to, tap **Test range**: the TV shows
+   eight spots, one after another, to take the paddle into and hold it at, and says at the end
+   which ones it did not get to.
 5. Hold the phone like a paddle: the screen is the face of the blade and the top edge its tip.
    The paddle on the TV moves and turns the way the phone does.
    - Point the phone to the right and the paddle goes out to the right; raise the tip and it
@@ -83,8 +85,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Tests
 
-Game logic (physics, rules, recenter maths, phone motion to paddle, calibration, the paddle
-meeting the ball, whole simulated matches):
+Game logic (physics, rules, recenter maths, phone motion to paddle, calibration, the range test,
+the paddle meeting the ball, whole simulated matches):
 
 ```bash
 node --test tests/web/game.test.js
@@ -96,9 +98,10 @@ The phone's web server:
 ./gradlew :app:testDebugUnitTest
 ```
 
-`tests/e2e/keyboard-play.js` plays the page in Chrome; `tests/e2e/calibrate.js` takes it through a
-calibration with a made-up phone; `tests/e2e/phone-link.js` drives the app on an emulator and the
-page together. All three need Playwright on `NODE_PATH`.
+`tests/e2e/keyboard-play.js` plays the page in Chrome; `tests/e2e/calibrate.js` and
+`tests/e2e/range-test.js` take it through a calibration and a range test with a made-up phone;
+`tests/e2e/phone-link.js` drives the app on an emulator and the page together. All four need
+Playwright on `NODE_PATH`.
 
 ## Layout
 
@@ -110,4 +113,5 @@ page together. All three need Playwright on `NODE_PATH`.
 | `app/src/main/assets/web/js/game.js` | Rules, serving, the bot, the paddle meeting the ball |
 | `app/src/main/assets/web/js/controller.js` | Phone motion to where the paddle is and how it is turned |
 | `app/src/main/assets/web/js/calibrate.js` | Calibration: taking the player's reach, and the paddle's place for a phone turned like it |
+| `app/src/main/assets/web/js/rangetest.js` | Range test: spots to take the paddle to, and which of them it got to |
 | `app/src/main/assets/web/js/render.js` | Drawing |

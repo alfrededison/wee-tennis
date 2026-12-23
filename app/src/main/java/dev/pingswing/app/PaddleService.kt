@@ -49,6 +49,8 @@ class PaddleService : Service() {
         val winner: String? = null,
         /** The calibration position the TV is waiting for (0 and up), or -1 when not calibrating. */
         val calStep: Int = -1,
+        /** The range test spot the TV is waiting for (0 and up), or -1 when not testing. */
+        val testStep: Int = -1,
     )
 
     private val link = Link()
@@ -341,6 +343,7 @@ class PaddleService : Service() {
                             paused = message.optBoolean("paused"),
                             winner = if (message.isNull("winner")) null else message.optString("winner"),
                             calStep = calStep,
+                            testStep = message.optInt("test", -1),
                         )
                     }
                 }
