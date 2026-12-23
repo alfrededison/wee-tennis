@@ -25,7 +25,7 @@
     <string name="hint_calibrating">Calibrating: follow the steps on the TV. The phone buzzes as each position is taken, and twice at the end.</string>
     <string name="hint_range_test">Range test: take the paddle into each ring on the TV and hold it there. The phone buzzes when it is in.</string>
     <string name="hint_paused">Paused.</string>
-    <string name="hint_serve">Your serve: swing the paddle through the ball</string>
+    <string name="hint_serve">Your serve: flick the phone to toss the ball, then hit it as it comes down</string>
     <string name="hint_play">The paddle on the TV follows your phone. Swing it through the ball.</string>
     <string name="hint_won">You win! Tap New game to play again.</string>
     <string name="hint_lost">The bot wins. Tap New game for a rematch.</string>

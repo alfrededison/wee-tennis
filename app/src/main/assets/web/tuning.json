@@ -9,6 +9,6 @@
   {"key": "overlap", "label": "Turn and move overlap", "hint": "How much of a turn's sweep is taken to be in the hand movement already. Lower exaggerates swings, higher damps them. Not used once calibrated.", "min": 0, "max": 1, "step": 0.1, "value": 0.5},
   {"key": "hitRadius", "label": "Hit zone", "hint": "Metres from the middle of the paddle within which the ball is hit. Bigger is easier.", "min": 0.1, "max": 0.6, "step": 0.02, "value": 0.24},
   {"key": "powerSpeed", "label": "Swing for full power", "hint": "Paddle speed in m/s that gives a full-power shot. Lower makes every swing hit harder.", "min": 1, "max": 8, "step": 0.5, "value": 3},
-  {"key": "serveSpeed", "label": "Serve swing", "hint": "Speed in m/s the paddle must be driven at the waiting ball to serve. Raise it if serves go off by themselves.", "min": 0.3, "max": 3, "step": 0.1, "value": 0.9},
+  {"key": "serveSpeed", "label": "Toss flick", "hint": "Speed in m/s of the flick that tosses the ball for your serve. Raise it if the ball is tossed by itself.", "min": 0.3, "max": 3, "step": 0.1, "value": 0.9},
   {"key": "feed", "label": "Ball comes to you", "hint": "How much the bot plays the ball to where you hold the paddle, on top of the level. 0 turns it off.", "min": 0, "max": 2, "step": 0.1, "value": 1}
 ]

@@ -871,31 +871,65 @@ test('the ball waits to be served just in front of wherever the paddle is held',
   }
 });
 
-test('a serve is the paddle driven at the waiting ball, and carries the stroke\'s speed', () => {
-  for (const q of [PS.poseFromAim(0, 0), ON_EDGE, turned(UP, -1.3)]) {
-    const game = serving(1);
-    const hold = [0.1, T.H + 0.25, T.L / 2 + 0.45];
-    playOut(game, held(hold, q), 120);
-    // From rest, speeding up at 12 m/s^2 towards the ball: the serve goes when it gets there.
-    const push = (i) => ({ pos: [hold[0], hold[1], hold[2] - 6 * (i / 60) * (i / 60)], q, spin: 0 });
-    const hit = playOut(game, push, 30);
-    assert.ok(hit && hit.power > 0.5, JSON.stringify(hit));
-    assert.equal(game.phase, 'rally');
-    assert.ok(PS.predict(game.ball, 3, (ball, b) => b.length >= 2 && b[0].side === 'player' && b[1].side === 'ai'),
-      'the serve bounces on each half');
+// A game whose player has just tossed the ball, the paddle having been held at `hold`.
+function tossed(seed, hold, q) {
+  const game = serving(seed);
+  playOut(game, held(hold, q), 120);
+  game._tossBall();
+  return game;
+}
+
+test('any flick of the paddle tosses the ball; a toss nobody hits comes back to be tossed again', () => {
+  const hold = [0, T.H + 0.25, T.L / 2 + 0.45];
+  for (const dir of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]) {
+    const game = serving(2);
+    playOut(game, held(hold), 120);
+    // Eased aside, then flicked 20 cm out and back.
+    const slow = (i) => ({ pos: v3.add(hold, v3.scale(dir, 0.1 * i / 30)), q: UP, spin: 0 });
+    assert.equal(playOut(game, slow, 30), null);
+    assert.equal(game.toss, null, 'eased along');
+    const flick = (i) => ({ pos: v3.add(hold, v3.scale(dir, 0.1 + 0.2 * Math.max(0, 1 - Math.abs(i - 6) / 6))), q: UP, spin: 0 });
+    let top = 0;
+    const from = game.ball.p[1];
+    for (let i = 0; i < 20; i++) { assert.equal(playOut(game, () => flick(i), 1), null); top = Math.max(top, game.ball.p[1]); }
+    assert.ok(game.toss && game.events.some((e) => e.type === 'toss'), `flicked ${dir}`);
+    // Pulled well back, so that the ball drops past the paddle.
+    const back = held(v3.add(hold, [0, 0, 0.6]));
+    for (let i = 0; i < 120 && game.toss; i++) { assert.equal(playOut(game, back, 1), null); top = Math.max(top, game.ball.p[1]); }
+    assert.ok(top - from > 0.35 && top - from < 0.6, `rose ${top - from}`);
+    assert.deepEqual([game.toss, game.phase, game.score], [null, 'serve', { player: 0, ai: 0 }]);
+    playOut(game, back, 60);
+    assert.ok(game.ball.p[1] > T.H + 0.1, 'the ball waits again');
+    game._tossBall();
+    assert.ok(game.toss);
   }
-  // Easing the paddle into the ball is not a serve, nor is a stroke away from it or beside it.
-  const still = serving(2), hold = [0, T.H + 0.25, T.L / 2 + 0.45];
-  playOut(still, held(hold), 120);
-  const at = (dx, dz) => (i) => ({ pos: [hold[0] + dx * i / 60, hold[1], hold[2] + dz * i / 60], q: PS.poseFromAim(0, 0), spin: 0 });
-  assert.equal(playOut(still, at(0, -0.4), 30), null, 'eased into the ball');
-  const away = serving(2);
-  playOut(away, held(hold), 120);
-  assert.equal(playOut(away, at(0, 2), 12), null, 'pulled away from the ball');
-  const beside = serving(2);
-  playOut(beside, held(hold), 120);
-  assert.equal(playOut(beside, at(2, 0), 12), null, 'swung sideways past the ball');
-  assert.ok(still.phase === 'serve' && away.phase === 'serve' && beside.phase === 'serve');
+});
+
+test('a tossed ball is hit on its way down, and carries the stroke\'s speed', () => {
+  const hold = [0.1, T.H + 0.25, T.L / 2 + 0.45];
+  for (const q of [PS.poseFromAim(0, 0), ON_EDGE, turned(UP, -1.3)]) {
+    // A 40 cm stroke begun at various moments around when the ball is back down.
+    const serve = (secs, early) => {
+      const game = tossed(1, hold, q), n = secs * 60;
+      const at = Math.round((game.tossTime() / game.level().timeScale - early) * 60);
+      const hit = playOut(game, (i) => ({ pos: [hold[0], hold[1], hold[2] - 0.4 * PS.clamp((i - at) / n, 0, 1)], q, spin: 0 }), 120);
+      if (hit) {
+        assert.equal(game.phase, 'rally');
+        assert.equal(game.toss, null);
+        assert.ok(PS.predict(game.ball, 3, (ball, b) => b.length >= 2 && b[0].side === 'player' && b[1].side === 'ai'), 'the serve bounces on each half');
+        const power = hit.power;
+        playOut(game, held(hold), 5);
+        assert.equal(game.events.filter((e) => e.type === 'toss').length, 1, 'no second toss once it is hit');
+        return power;
+      }
+      return null;
+    };
+    for (const early of [0, 0.1, 0.2]) assert.ok(serve(0.2, early) > 0.4, `begun ${early} s early`);
+    assert.ok(serve(0.4, 0.2) < serve(0.15, 0.1), 'a slower stroke is a softer serve');
+  }
+  // On its way up it cannot be hit yet, however hard the paddle goes through it.
+  const up = tossed(1, hold);
+  assert.equal(playOut(up, (i) => ({ pos: [hold[0], hold[1], hold[2] - 0.5 * Math.min(1, i / 8)], q: UP, spin: 0 }), 12), null);
 });
 
 // The phone carried round on the end of a forearm `radius` long, pointing `angle(i)` to the
@@ -911,24 +945,22 @@ function forearm(c, game, angle, radius, samples) {
     sense(c, i * 10, q, accel, { g: quat.rotate(quat.conj(q), [0, -(angle(i + 1) - angle(i)) * 100, 0]) });
     if (i === 100) from = start().slice();
     if (from) farthest = Math.max(farthest, from[0] - c.control().pos[0]);
-    if (i % 2 === 0) hit = playOut(game, () => c.control(), 1);
+    if (i % 2 === 0) { playOut(game, () => c.control(), 1); hit = game.toss; }
   }
   return { hit, farthest };
 }
 
-test('the phone swung like a forehand serves; held, or turned over slowly, it does not', () => {
+test('the phone swung like a forehand tosses the ball; held, or turned over slowly, it does not', () => {
   // Held out to the right for a second and a half, then swept round to the front-left at 8 rad/s.
   const swing = (i) => Math.max(-0.5, 1.2 - Math.max(0, i - 150) * 0.08);
   const a = forearm(new PS.Controller(), serving(4), swing, 0.35, 400);
-  assert.ok(a.hit && a.hit.power > 0.5, JSON.stringify(a.hit));
-  // The paddle travelled with the phone: the phone went 0.33 m to the left before the ball.
-  assert.ok(a.farthest > 0.15, `paddle went ${a.farthest.toFixed(2)} m left`);
+  assert.ok(a.hit);
   assert.equal(forearm(new PS.Controller(), serving(4), () => 0.4, 0.35, 400).hit, null);
   assert.equal(forearm(new PS.Controller(), serving(4), (i) => 0.4 + 0.03 * Math.sin(i / 7), 0.35, 400).hit, null);
   assert.equal(forearm(new PS.Controller(), serving(4), (i) => 1.2 - Math.min(1.7, Math.max(0, i - 150) * 0.008), 0.35, 500).hit, null);
 });
 
-test('a swing recorded from a real phone moves the paddle forward and back, and serves', () => {
+test('a swing recorded from a real phone moves the paddle forward and back, and hits a tossed ball', () => {
   // 2.5 s from a Galaxy Note held face-on to the screen, tip to the left: about a second of
   // waiting, then one backhand swing of roughly 2 m/s, then the return to ready.
   const samples = require('./fixtures/real-swing.json');
@@ -941,6 +973,7 @@ test('a swing recorded from a real phone moves the paddle forward and back, and 
     if (start) forward = Math.max(forward, start[2] - pos[2]);
     // Once the swing is over the paddle is back near where it settles for that hold.
     if (m.ts >= 2000 && m.ts <= 2300) after = Math.max(after, Math.abs(pos[2] - c.arm[2]));
+    if (m.ts === 560) game._tossBall();          // so that it is down again as the swing comes
     if (!hit && m.ts % 20 === 0) { hit = playOut(game, () => c.control(), 1); hitAt = m.ts; }
   }
   assert.ok(hit && hit.power > 0.4, JSON.stringify(hit));
@@ -964,7 +997,7 @@ test('Recenter moving the paddle is not a swing', () => {
   assert.equal(game.phase, 'serve');
 });
 
-test('mouse play: the paddle goes where it is put and Space pushes it through the ball', () => {
+test('mouse play: the paddle goes where it is put and Space tosses the ball, then pushes the paddle through it', () => {
   const push = (fast) => {
     const game = serving(5), keys = new PS.KeyInput();
     let now = 0;
@@ -972,6 +1005,10 @@ test('mouse play: the paddle goes where it is put and Space pushes it through th
     keys.moveTo(0.2, T.H + 0.3);
     assert.equal(playOut(game, step, 150), null);
     assert.deepEqual(step().pos.slice(0, 2), [0.2, T.H + 0.3]);
+    keys.swingNow(now, false);
+    assert.equal(playOut(game, step, 25), null);
+    assert.ok(game.toss, 'the first Space tosses the ball');
+    playOut(game, step, Math.round((game.toss.at + game.tossTime() - game.time) / game.level().timeScale * 60) - 8);
     keys.swingNow(now, fast);
     return playOut(game, step, 30);
   };
@@ -1211,6 +1248,51 @@ test('a range test goes forward and up as often as to the sides', () => {
         `seed ${seed}: ${far} far, ${high} high, ${left} left, ${right} right`);
     }
   }
+});
+
+test('a tossed ball is hit by turning the paddle through it, not only by a push of the hand', () => {
+  // The hand hardly moves (vel is zero) and the paddle crosses the 25 cm to the ball on screen.
+  const serve = (secs, dir) => {
+    const rest = PS.PADDLE_REST.slice(), game = tossed(1, rest), at = game.tossTime() / game.level().timeScale - secs / 2;
+    const hit = playOut(game, (i) => ({ pos: v3.add(rest, v3.scale(dir, 0.35 * PS.clamp((i / 60 - at) / secs, 0, 1))), q: UP, vel: [0, 0, 0], spin: 0, jumps: 0 }), 120);
+    return hit && hit.power;
+  };
+  const quick = serve(0.2, [0, 0, -1]), slow = serve(0.6, [0, 0, -1]);
+  assert.ok(quick > 0.4 && slow > 0 && slow < quick, `${quick} ${slow}`);
+  assert.equal(serve(0.2, [0, 0, 1]), null, 'pulled away from the ball');
+});
+
+test('coming back to ready from a reach does not serve, whichever way it leads', () => {
+  const R = PS.PADDLE_REST;
+  for (const from of [[-0.9, R[1], R[2]], [0.9, R[1], R[2]], [0, R[1] + 0.5, R[2]], [0, R[1], T.L / 2 - 0.3], [0.7, R[1] - 0.2, R[2]]]) {
+    for (const secs of [0.2, 0.4, 0.8]) {
+      const game = new PS.Game({ rng: rng(1) });
+      game.startMatch();
+      for (let i = 0; i < 60 * (secs + 4); i++) {
+        game.update(1 / 60, { pos: v3.lerp(from, R, PS.clamp((i / 60 - 2) / secs, 0, 1)), q: UP, vel: [0, 0, 0], spin: 0, jumps: 0 });
+        assert.ok(!game.events.some((e) => e.type === 'paddle'), `from ${from} in ${secs} s`);
+        game.events.length = 0;
+      }
+    }
+  }
+});
+
+test('samples held up by the network do not make a slow turn a hard serve', () => {
+  // The same turn of the phone, its samples arriving on time and then all at once.
+  const serve = (late) => {
+    const c = calibrated(), game = new PS.Game({ rng: rng(1) });
+    const pose = (t) => turned(pitched(FLAT, REACH.c.pitch + (REACH.u.pitch - REACH.c.pitch) * PS.clamp((t - 2000) / 1500, 0, 1)), 0);
+    game.startMatch();
+    let sent = 0, fastest = 0;
+    for (let now = 0; now < 4000; now += 1000 / 60) {
+      if (!(late && now > 2300 && now < 2700)) for (; sent <= now; sent += 10) sense(c, sent, pose(sent));
+      game.update(1 / 60, c.control(now));
+      fastest = Math.max(fastest, v3.len(game.player.shown));
+    }
+    return fastest;
+  };
+  const onTime = serve(false), late = serve(true);
+  assert.ok(onTime > 0.1 && late < onTime * 1.2, `${onTime} m/s on time, ${late} m/s late`);
 });
 
 test('leaving the paddle alone loses the point', () => {

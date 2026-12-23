@@ -67,8 +67,9 @@ const POINTS_TO_PLAY = 3;
         // shot will come through, part-way along the paddle's stroke.
         let aim = null, inMs = null;
         if (g.phase === 'serve' && g.server === 'player') {
-          aim = g.ball.p;
-          inMs = g.time >= g.serveReadyAt + 0.3 ? 0 : 1000;
+          // One push tosses the ball, the next hits it as it comes back down.
+          aim = g.toss ? [g.ball.p[0], g.toss.y] : g.ball.p;
+          inMs = g.toss ? (g.toss.at + g.tossTime() - g.time) / g.level().timeScale * 1000 : (g.time >= g.serveReadyAt + 0.3 ? 0 : 1000);
         } else if (g.phase === 'rally' && g.rally.lastHitter === 'ai') {
           const bounced = g.playerCanHit();
           const meet = PS.predict(g.ball, 3, (ball, bounces) =>
@@ -77,15 +78,15 @@ const POINTS_TO_PLAY = 3;
         }
         const at = aim ? ps.renderer.project([aim[0], Math.max(aim[1], PS.TABLE.H + 0.08), keys.z]) : null;
         return Object.assign({
-          phase: g.phase, you: g.score.player, bot: g.score.ai, x: at && at[0], y: at && at[1], inMs
+          phase: g.phase, toss: g.toss ? g.toss.at : null, you: g.score.player, bot: g.score.ai, x: at && at[0], y: at && at[1], inMs
         }, window.__seen);
       });
       seen = s;
       if (s.you + s.bot >= POINTS_TO_PLAY && s.phase !== 'rally') break;
       if (s.x !== null) {
         await page.mouse.move(s.x, s.y);
-        // One push per ball: as it arrives, or once the serve is allowed.
-        const key = `${s.you + s.bot}:${s.botHits}`;
+        // One push per ball: as it arrives, or to toss it once the serve is allowed.
+        const key = `${s.you + s.bot}:${s.botHits}:${s.toss}`;
         if (s.inMs <= 160 && key !== swungFor) {
           swungFor = key;
           swings++;

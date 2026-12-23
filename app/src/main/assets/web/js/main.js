@@ -320,7 +320,8 @@
     if (game.paused) return ['Paused', mode === 'phone' ? 'Tap RESUME on the phone' : 'Press P to carry on'];
     if (game.phase === 'serve') {
       if (game.server !== 'player') return ['Bot to serve', ''];
-      return ['Your serve', mode === 'keys' ? 'Put the paddle behind the ball and press Space' : 'Swing the paddle through the ball'];
+      if (game.toss) return ['Now hit it', mode === 'keys' ? 'Press Space as the ball comes down' : 'Swing as the ball comes down'];
+      return ['Your serve', mode === 'keys' ? 'Press Space to toss the ball' : 'Flick the phone to toss the ball'];
     }
     if (game.phase === 'point' && game.lastPoint) {
       return POINT_TEXT[game.lastPoint.winner === 'player' ? 'won' : 'lost'][game.lastPoint.reason];

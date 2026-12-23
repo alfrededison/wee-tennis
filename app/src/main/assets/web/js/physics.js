@@ -37,7 +37,7 @@
     overlap: 0.5,         // share of a turn's sweep taken to be in that movement already
     hitRadius: 0.24,      // metres from the middle of the blade within which the ball is met
     powerSpeed: 3.0,      // paddle speed (m/s) that gives a full-power shot
-    serveSpeed: 0.9,      // m/s the paddle must be driven at the waiting ball to serve it
+    serveSpeed: 0.9,      // m/s of the flick that tosses the ball, and of a stroke driven at it
     feed: 1.0             // scales how much the bot plays the ball to where the paddle is held
   };
 

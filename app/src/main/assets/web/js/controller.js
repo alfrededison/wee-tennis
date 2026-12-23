@@ -38,6 +38,7 @@
   var MAX_SPEED = 8;              // m/s; no hand goes faster, so more is sensor error
   var MAX_OFFSET = 0.6;           // metres
   var MAX_GAP = 0.1;              // seconds between samples beyond which motion was lost
+  var SHOWN_SMOOTH = 0.03;        // seconds the paddle's speed on screen is averaged over
   var STALLED_MS = 150;           // no sample for this long: the paddle's speed is no longer known
   var STALE_MS = 1500;            // ... and for this long: the phone has gone
   // The phone is calm while its turn rate and the acceleration it reports, both smoothed, are
@@ -103,6 +104,7 @@
     this.sweep = { last: [0, 0, 0], step: [0, 0, 0], shown: [0, 0, 0] };
     this.arm = PS.PADDLE_REST.slice();
     this.pos = PS.PADDLE_REST.slice();
+    this.shown = [0, 0, 0];          // how fast it is going there, turning included, m/s
     this.jumps = 0;                  // times the paddle was put somewhere rather than moved there
     this.heading = null;
     this.lastAt = -Infinity;
@@ -177,6 +179,7 @@
       v[0] = v[1] = v[2] = o[0] = o[1] = o[2] = 0;
       sw.last = [0, 0, 0]; sw.step = [0, 0, 0]; sw.shown = [0, 0, 0];
       this.pos = PS.keepInReach(arm.slice());
+      this.shown = [0, 0, 0];
       this.jumps++;
     } else {
       var accel = k.translation > 0 ? this.accel : null;
@@ -212,7 +215,9 @@
         }
       }
       var target = PS.keepInReach(v3.add(arm, shift));
+      var was = this.pos;
       this.pos = k.smoothing > 0 ? v3.lerp(this.pos, target, 1 - Math.exp(-dt / k.smoothing)) : target;
+      this.shown = v3.lerp(this.shown, v3.scale(v3.sub(this.pos, was), 1 / dt), 1 - Math.exp(-dt / SHOWN_SMOOTH));
     }
     this.arm = arm;
     this.prevRaw = raw;
@@ -230,6 +235,7 @@
     var stalled = now - this.lastAt > STALLED_MS;
     return {
       pos: this.pos, q: this.q, vel: stalled ? [0, 0, 0] : this.velocity,
+      shown: stalled ? [0, 0, 0] : this.shown,
       spin: stalled ? 0 : this.speed, jumps: this.jumps
     };
   };

@@ -127,8 +127,9 @@ function tapPhone(views, prefix) {
     await sleep(600);
 
     // 4. The paddle on the TV goes where the phone goes. Turn the phone slowly to the right:
-    //    the paddle moves out to the right with it, passing the waiting ball too gently to serve.
-    //    Then whip it round to the left, through the ball: that serves.
+    //    the paddle moves out to the right with it, passing the waiting ball too gently to toss it.
+    //    Then whip it round to the left: that tosses it. (Hitting it as it comes down takes timing
+    //    that cannot be had from here, so the serve itself is given.)
     await still();
     // The emulator's idea of where it points can settle a while after it was turned on its side.
     // Aim again if it has wandered, as a player would.
@@ -149,7 +150,7 @@ function tapPhone(views, prefix) {
     await still();
     const drawnBack = await pointing();
     if (!(drawnBack > 0.8 && drawnBack < 2.9)) throw new Error(`the backswing ended at ${drawnBack.toFixed(2)} rad`);
-    if (await playerHits()) throw new Error('easing the paddle past the ball served it');
+    if (await playerHits()) throw new Error('easing the paddle past the ball hit it');
     const drawn = await paddle();
     if (!(drawn[0] > atRest[0] + 0.15 && drawn[2] > atRest[2] + 0.04)) {
       throw new Error(`the phone turned ${drawnBack.toFixed(2)} rad to the right but the paddle went from ${atRest} to ${drawn}`);
@@ -157,7 +158,9 @@ function tapPhone(views, prefix) {
     if (await game(() => window.pingSwing.game.phase) !== 'serve') throw new Error('the ball is no longer waiting to be served');
     gyro(-6, 0, 0);
     try {
-      await until(() => (window.__hits || 0) >= 1, 'the swing to serve the ball', 6000);
+      await until(() => !!window.pingSwing.game.toss || (window.__hits || 0) >= 1, 'the swing to toss the ball', 6000);
+      await game(() => { const g = window.pingSwing.game; if (g.toss) g._playerServe(0.5); });
+      await until(() => (window.__hits || 0) >= 1, 'the serve', 6000);
     } finally {
       gyro(0, 0, 0);
     }

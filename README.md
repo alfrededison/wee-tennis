@@ -38,7 +38,8 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    - The ball is hit only when the paddle actually passes through it, as hard as the paddle was
      moving. It goes the way the face that met it was looking: tilted up sends it long, tilted
      down into the net, edge-on sends it sideways.
-   - To serve, swing the paddle through the ball waiting in front of you.
+   - To serve, flick the phone to toss the ball, then hit it as it comes down. Miss it and you
+     simply toss again.
    - Games are to 11, two serves each.
 
 A phone knows exactly how it is turned but only roughly where it is. Quick movement (a push
