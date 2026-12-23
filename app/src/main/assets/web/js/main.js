@@ -118,8 +118,10 @@
   function finishRangeTest() {
     var s = rangeTest.summary();
     endRangeTest();
-    var sub = s.missed.length ? 'Not reached: ' + s.missed.join(', ')
-      : 'The paddle got to every spot \u00b7 ' + s.took.toFixed(1) + ' s each';
+    // What a match asks for is the first of the two times: the paddle near enough to meet the ball.
+    var near = s.near === null ? '' : 'Near enough to hit in ' + s.near.toFixed(1) + ' s';
+    var sub = s.missed.length ? 'Not reached: ' + s.missed.join(', ') + (near ? ' \u00b7 ' + near.toLowerCase() : '')
+      : near + ' \u00b7 held in the ring in ' + s.took.toFixed(1) + ' s';
     showNotice('Range test: ' + s.reached + ' of ' + s.total, sub, 7000);
   }
 

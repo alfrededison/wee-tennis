@@ -2,9 +2,14 @@
 // says at the end which of them it got to. It is how a player finds out whether the paddle goes
 // where they expect it to, with or without a calibration, before a match depends on it.
 //
+// Two times are kept of each spot. How long until the paddle was held on it is what the test asks
+// for, but a match never asks for that: there the paddle has only to be near enough to the ball
+// to meet it. So the test also notes how long it took to come that near the spot.
+//
 // The spots are picked at random, but only among those the paddle can be held at: each is where
 // the paddle settles for some way of turning the phone that lies between the ready position and
-// one or two of the player's reaches (`tip` keeps that way of turning it).
+// one or two of the player's reaches (`tip` keeps that way of turning it). The reaches take turns,
+// so that a test goes forward and up as often as to the sides.
 (function (root) {
   'use strict';
   var PS = root.PS = root.PS || {};
@@ -15,7 +20,8 @@
   var NEAR = 0.13;                // metres from the spot within which the paddle is on it
   var HOLD = 0.5;                 // seconds it has to stay there: a swing passing through is not it
   var GIVE_UP = 8;                // seconds after which a spot is given up on
-  var APART = 0.22;               // metres a spot is at least from ready, and from the one before it
+  var APART = 0.3;                // metres a spot is, if it can be, from ready and from the paddle:
+                                  // beyond the hit zone, so that it is not near enough from the start
   var TRIES = 40;
   var FIXED = [0, 0.4, 0.7, 1];   // how far along a reach the spots are that are fallen back on
 
@@ -31,14 +37,26 @@
     this.cal = cal || null;
     this.rng = rng || Math.random;
     this._ready = cal ? cal.c : PLAIN_READY;
-    this._ways = PLAIN_WAYS;        // how the tip moves from ready for each reach
+    // One for each reach: how the tip moves from ready (d), which line of the calibration it is
+    // on, how much of the way there belongs to a nearer reach on that line (from), and how many
+    // spots have been picked for it (used).
+    this._ways = [];
+    var add = function (ways, d, line, from) { ways.push({ d: d, line: line, from: from, used: 0 }); };
     if (cal) {
-      this._ways = [];
-      for (i = 0; i < cal.lines.length; i++) this._ways.push(cal.lines[i].d);
+      for (i = 0; i < cal.lines.length; i++) {
+        var line = cal.lines[i], stops = line.stops, k;
+        for (k = 0; k < stops.length; k++) {
+          add(this._ways, v3.scale(line.d, stops[k].at), i, k > 0 ? stops[k - 1].at / stops[k].at : 0);
+        }
+      }
+    } else {
+      for (i = 0; i < PLAIN_WAYS.length; i++) add(this._ways, PLAIN_WAYS[i], i, 0);
     }
     this.total = this._ways.length ? TARGETS : 0;   // a calibration of no reaches has nothing to test
     this.index = 0;                 // the spot being waited for (0..)
-    this.results = [];              // per spot done with: {at, reached, took (s), nearest (m)}
+    // per spot done with: {at, reached, took (s), near (s until close enough to meet a ball
+    // there, or null if never), nearest (m)}
+    this.results = [];
     this.target = null;             // where the paddle is to go
     this.tip = null;                // ... and a way of turning the phone that takes it there
     this._next(paddle || REST);
@@ -54,12 +72,12 @@
   // that is from where the paddle is now, and `gap` the lesser of that and how far from ready.
   RangeTest.prototype._mix = function (i, j, far, share, paddle) {
     var ways = this._ways;
-    var tip = v3.add(this._ready, v3.add(v3.scale(ways[i], far * (1 - share)), v3.scale(ways[j], far * share)));
+    var tip = v3.add(this._ready, v3.add(v3.scale(ways[i].d, far * (1 - share)), v3.scale(ways[j].d, far * share)));
     var n = v3.len(tip);
     if (n < 0.2) return null;
     tip = v3.scale(tip, 1 / n);
     var at = this._spot(tip), from = v3.len(v3.sub(at, paddle));
-    return { at: at, tip: tip, from: from, gap: Math.min(from, v3.len(v3.sub(at, REST))) };
+    return { way: ways[i], at: at, tip: tip, from: from, gap: Math.min(from, v3.len(v3.sub(at, REST))) };
   };
 
   // Picks the next spot: one the paddle, which is at `paddle` now, has to go to.
@@ -67,14 +85,21 @@
     this.hold = 0;                  // seconds the paddle has now been on the spot
     this.waited = 0;                // seconds spent on this spot
     this.nearest = Infinity;        // the nearest the paddle has come to it
+    this.near = null;               // seconds it took to come within the hit zone of it
     if (this.done()) { this.target = null; this.tip = null; return; }
     var ways = this._ways, rng = this.rng;
     var best = null, tries, i, j, k, pick;
+    var least = Infinity, turn = [], far, share;
+    for (i = 0; i < ways.length; i++) least = Math.min(least, ways[i].used);
+    for (i = 0; i < ways.length; i++) if (ways[i].used === least) turn.push(i);
     for (tries = 0; tries < TRIES && !(best && best.gap >= APART); tries++) {
-      // Most of the way along one reach, with up to an equal part of another mixed in.
-      i = Math.min(ways.length - 1, Math.floor(rng() * ways.length));
+      // Most of the way along a reach whose turn it is, with up to half as much of another mixed
+      // in. (Less for a reach that lies beyond a nearer one: diluted, it would be the nearer one.)
+      i = turn[Math.min(turn.length - 1, Math.floor(rng() * turn.length))];
       j = Math.min(ways.length - 1, Math.floor(rng() * ways.length));
-      pick = this._mix(i, j, 0.55 + 0.45 * rng(), i === j ? 0 : 0.5 * rng(), paddle);
+      far = PS.lerp(ways[i].from, 1, 0.7 + 0.3 * rng());
+      share = ways[i].line === ways[j].line ? 0 : 0.33 * (1 - ways[i].from) * rng();
+      pick = this._mix(i, j, far, share, paddle);
       if (pick && (!best || pick.gap > best.gap)) best = pick;
     }
     if (!best || best.gap < APART) {
@@ -97,6 +122,7 @@
       this.target = null; this.tip = null;
       return;
     }
+    best.way.used++;
     this.target = best.at;
     this.tip = best.tip;
   };
@@ -113,11 +139,12 @@
     this.waited += dt;
     var off = pos ? v3.len(v3.sub(pos, this.target)) : Infinity;
     if (off < this.nearest) this.nearest = off;
+    if (this.near === null && off < PS.TUNING.hitRadius) this.near = this.waited;
     // Leaving the spot for a moment (a tremble at its edge) costs a little of the hold, not all of it.
     this.hold = off < NEAR ? this.hold + dt : Math.max(0, this.hold - 2 * dt);
     var reached = this.hold >= HOLD;
     if (!reached && this.waited < GIVE_UP) return null;
-    this.results.push({ at: this.target, reached: reached, took: this.waited, nearest: this.nearest });
+    this.results.push({ at: this.target, reached: reached, took: this.waited, near: this.near, nearest: this.nearest });
     this.index++;
     // The next one is picked clear of where the paddle is: after a spot it did not get to, that
     // is somewhere else than the spot.
@@ -136,16 +163,21 @@
   };
 
   // How it went: {reached, total, took: seconds a reached spot took on average (or null),
-  // missed: where the spots not reached were, each place named once}.
+  // near: seconds it took on average to come near enough a spot to meet a ball there (or null if
+  // it never did), missed: where the spots not reached were, each place named once}.
   RangeTest.prototype.summary = function () {
-    var reached = 0, sum = 0, missed = [], i, r, where;
+    var reached = 0, sum = 0, nears = 0, nearSum = 0, missed = [], i, r, where;
     for (i = 0; i < this.results.length; i++) {
       r = this.results[i];
+      if (r.near !== null) { nears++; nearSum += r.near; }
       if (r.reached) { reached++; sum += r.took; continue; }
       where = PS.whereFromReady(r.at);
       if (missed.indexOf(where) < 0) missed.push(where);
     }
-    return { reached: reached, total: this.results.length, took: reached ? sum / reached : null, missed: missed };
+    return {
+      reached: reached, total: this.results.length, took: reached ? sum / reached : null,
+      near: nears ? nearSum / nears : null, missed: missed
+    };
   };
 
   PS.RangeTest = RangeTest;

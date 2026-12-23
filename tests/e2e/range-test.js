@@ -71,7 +71,7 @@ const poseFor = (tip) => ({ yaw: Math.atan2(tip[0], -tip[2]), pitch: Math.asin(M
     const wanted = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Range test ${n}/8`);
     if (JSON.stringify(asked) !== JSON.stringify(wanted)) throw new Error(`asked for ${JSON.stringify(asked)}`);
     const end = await banner();
-    if (end[0] !== 'Range test: 7 of 8' || !/^Not reached: [a-z ]+$/.test(end[1])) throw new Error(`banner says ${JSON.stringify(end)}`);
+    if (end[0] !== 'Range test: 7 of 8' || !/^Not reached: [a-z ]+ \u00b7 near enough to hit in \d\.\d s$/.test(end[1])) throw new Error(`banner says ${JSON.stringify(end)}`);
     if (await test()) throw new Error('the test did not end');
     const buzzes = phone.got.filter((m) => m.t === 'hit').length;
     if (buzzes !== 7) throw new Error(`the phone was told of ${buzzes} spots reached`);

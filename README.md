@@ -29,7 +29,8 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    yours span the table. Once is enough: the phone remembers it (tap **Calibrated ✓** to redo or
    remove it). To see that the paddle goes where you mean it to, tap **Test range**: the TV shows
    eight spots, one after another, to take the paddle into and hold it at, and says at the end
-   which ones it did not get to.
+   which ones it did not get to, how long holding it there took, and how soon it was near enough
+   to have met a ball there.
 5. Hold the phone like a paddle: the screen is the face of the blade and the top edge its tip.
    The paddle on the TV moves and turns the way the phone does.
    - Point the phone to the right and the paddle goes out to the right; raise the tip and it

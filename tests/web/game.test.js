@@ -1079,12 +1079,15 @@ test('a range test asks for spots the paddle can be held at, and a held paddle g
       for (let i = 0; i < 25 && !went; i++) hand.hold(100);
       assert.equal(went, 'reached', where);
       assert.ok(t.results[n].reached && t.results[n].took < 2.5 && t.results[n].nearest < 0.13, `${where}: ${JSON.stringify(t.results[n])}`);
+      // It was near enough to meet a ball there well before it had been held in the ring.
+      assert.ok(t.results[n].near > 0 && t.results[n].near <= t.results[n].took - 0.45, `${where}: ${JSON.stringify(t.results[n])}`);
       last = at;
     }
     assert.ok(t.done() && t.target === null);
     const s = t.summary();
     assert.deepEqual([s.reached, s.total, s.missed], [8, 8, []]);
     assert.ok(s.took > 0.5 && s.took < 2.5);
+    assert.ok(s.near > 0 && s.near < s.took - 0.45, JSON.stringify(s));
     assert.equal(t.update(0.01, PS.PADDLE_REST), null, 'nothing more is asked for');
   }
 });
@@ -1111,9 +1114,17 @@ test('a range test spot wants the paddle held on it, and is given up on after a 
   assert.equal(run(1, null), 'missed');
   assert.equal(t.index, 2);
   assert.deepEqual([t.results[1].reached, t.results[1].nearest > 0.2], [false, true]);
+  // The first spot was come near at once, on the way through it; a spot the paddle stays more
+  // than a hit zone away from is never come near, and is left out of that average.
+  assert.ok(t.results[0].near > 0 && t.results[0].near < 0.05, JSON.stringify(t.results[0]));
+  const far = t.target, off = v3.add(far, [0, 0, PS.TUNING.hitRadius + 0.05]);
+  assert.equal(run(9, off), 'missed');
+  assert.deepEqual([t.results[2].near, t.results[2].nearest > PS.TUNING.hitRadius], [null, true]);
   while (!t.done()) run(9, PS.PADDLE_REST);
   const s = t.summary();
   assert.deepEqual([s.reached, s.total], [1, 8]);
+  const nears = t.results.map((r) => r.near).filter((x) => x !== null);
+  assert.ok(nears.length < 8 && near(s.near, nears.reduce((p, q) => p + q, 0) / nears.length, 1e-9), String(s.near));
   assert.ok(s.missed.length >= 2 && s.missed.length <= 7 && new Set(s.missed).size === s.missed.length, String(s.missed));
   assert.ok(s.missed.every((w) => /^(high|forward|left|right)( (forward|left|right))*$/.test(w)), String(s.missed));
 
@@ -1175,7 +1186,31 @@ test('a range test never asks for a spot the paddle is on already', () => {
   const none = new PS.RangeTest(alike, rng(2));
   assert.ok(none.total === 0 && none.done() && none.target === null && none.tip === null);
   assert.equal(none.update(1, PS.PADDLE_REST), null);
-  assert.deepEqual([none.summary().reached, none.summary().total], [0, 0]);
+  assert.deepEqual([none.summary().reached, none.summary().total, none.summary().near], [0, 0, null]);
+});
+
+test('a range test goes forward and up as often as to the sides', () => {
+  const R = PS.PADDLE_REST;
+  // Two calibrations made on a real phone. In the second, forward and up turned the phone too much
+  // alike to be told apart: they are one reach, to between the two, and there are three to share.
+  const APART_CAL = { c: [-0.0197, 0.0468, -0.9987], f: [-0.0319, 0.9978, -0.0582], u: [0.0861, 0.8601, 0.5028],
+    l: [-0.8232, 0.1133, 0.5563], r: [0.9912, 0.0726, 0.1109], g: [1.6, 1.6, 1.6] };
+  for (const [raw, least] of [[APART_CAL, 2], [REAL_CAL, 1]]) {
+    const cal = PS.readCalibration(raw);
+    for (let seed = 1; seed <= 200; seed++) {
+      const t = new PS.RangeTest(cal, rng(seed)), spots = [];
+      while (!t.done()) {
+        const at = t.target;
+        spots.push(at);
+        for (let i = 0; i < 20 && t.target === at; i++) t.update(0.1, at);
+      }
+      const count = (f) => spots.filter(f).length;
+      const far = count((p) => p[2] - R[2] < -0.2), high = count((p) => p[1] - R[1] > 0.15);
+      const left = count((p) => p[0] < -0.2), right = count((p) => p[0] > 0.2);
+      assert.ok(far >= least && high >= least && left >= 2 && right >= 2,
+        `seed ${seed}: ${far} far, ${high} high, ${left} left, ${right} right`);
+    }
+  }
 });
 
 test('leaving the paddle alone loses the point', () => {
