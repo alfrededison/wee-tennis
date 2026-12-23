@@ -51,7 +51,7 @@
 
   // Where the ball waits to be served: just in front of where the player holds the paddle.
   PS.serveSpot = function (home) {
-    return [clamp(home[0], -0.5, 0.5), clamp(home[1] + 0.03, TABLE.H + 0.15, TABLE.H + 0.45),
+    return [clamp(home[0], -0.5, 0.5), clamp(home[1] + 0.03, TABLE.H + 0.2, TABLE.H + 0.45),
       clamp(home[2] - 0.25, TABLE.L / 2 - 0.15, TABLE.L / 2 + 0.6)];
   };
 
@@ -180,13 +180,16 @@
   };
 
   var NEUTRAL_ELEV = 0.40;   // paddle face within +-23 degrees of vertical plays a clean shot
+  var WILD_YAW = 1.05;       // radians (60 degrees) the face may be turned aside before a shot goes wide
   var AIM_GAIN = 0.55;       // fraction of the face's sideways angle that becomes ball direction
 
   // The player's return (hitter frame == world frame).
   //   swing.power 0..1, swing.yaw: face angle to the right (rad), swing.elev: face tilt upward
   //   (rad), swing.brush: -1 chop .. +1 upward brush.
   // Timing shows up through yaw (the face sweeps round during the swing). A face that is too open
-  // sends the ball long; too closed sends it into the net.
+  // sends the ball long; too closed sends it into the net. To the side it is more forgiving: a wrist
+  // turns a phone a long way in a swing, so a shot that would go wide is brought back to the edge of
+  // the table, unless the face was turned well away (WILD_YAW).
   PS.playerShot = function (p0, swing) {
     var power = clamp(swing.power, 0, 1);
     var T = lerp(0.66, 0.36, power);
@@ -200,6 +203,8 @@
     var aim = clamp(swing.yaw * AIM_GAIN, -0.7, 0.7);
     var tz = -depth;
     var tx = p0[0] * 0.35 + Math.tan(aim) * (p0[2] - tz);
+    var edge = TABLE.W / 2 - 0.12 + Math.max(0, Math.abs(swing.yaw) - WILD_YAW) * 1.5;
+    tx = clamp(tx, -edge, edge);
     var v = PS.solveShot(p0, tx, tz, T, spin);
     if (over === 0) {
       // A clean face always clears the net: add loft rather than punish a low contact point.
@@ -211,61 +216,52 @@
     return { v: v, spin: spin, tx: tx, tz: tz, T: T };
   };
 
-  // The serve from p0 that first bounces z1 from the net after T1 seconds; `side` is the tangent
-  // of its angle to the right.
-  function serveVia(p0, z1, T1, side) {
-    var vz = (z1 - p0[2]) / T1;
-    return [side * -vz, (TABLE.H + R - p0[1] + 0.5 * G * T1 * T1) / T1, vz];
-  }
-
-  // True if a serve leaving p0 at v bounces once on the server's half, clears the net and comes
-  // down on the other half, each with a little to spare.
-  function serveIsGood(p0, v) {
-    var ball = new Ball(), ev = [], own = false, t, i, z0, y0;
-    ball.p = p0.slice(); ball.v = v.slice();
-    for (t = 0; t < 2; t += PS.STEP) {
-      z0 = ball.p[2]; y0 = ball.p[1];
-      ev.length = 0;
-      PS.stepBall(ball, PS.STEP, ev);
-      for (i = 0; i < ev.length; i++) {
-        if (ev[i].type !== 'bounce' || Math.abs(ev[i].x) > TABLE.W / 2 - 0.05) return false;
-        if (ev[i].side !== 'player') return own && ev[i].z < -0.12 && ev[i].z > -(TABLE.L / 2 - 0.12);
-        if (own) return false;
-        own = true;
-      }
-      if (z0 > 0 && ball.p[2] <= 0 && Math.min(y0, ball.p[1]) - R < TABLE.H + TABLE.NET_H + 0.03) return false;
-    }
-    return false;
-  }
-
-  var SERVE_BOUNCE = 0.62;   // metres from the net: where a serve first bounces, if it can
-
-  // A legal serve (hitter frame): one bounce on the server's half, then over the net and down on
-  // the other half. `power` sets how fast it goes and `aim` its angle to the right (radians).
-  //
-  // The ball is served from wherever the player holds the paddle, and the usual serve is not
-  // legal from everywhere: from low down a quick ball skims off the table too flat to clear the
-  // net, and from high up and far back a hard one flies off the end. Then the serve is looped
-  // higher or its first bounce moved: of the serves that are legal, the one nearest in speed to
-  // what was asked for. If none is, it is aimed straighter too.
+  // The bot's serve (hitter frame): one bounce on the server's half, then over the net. (The
+  // player's is playerServe.)
   PS.solveServe = function (p0, power, aim) {
+    var z1 = 0.62;
     var T1 = lerp(0.30, 0.23, clamp(power, 0, 1));
-    var side = Math.tan(clamp(aim, -0.22, 0.22));
-    var usual = serveVia(p0, SERVE_BOUNCE, T1, side);
-    if (serveIsGood(p0, usual)) return usual;
-    var straighter, loft, z1, v, off, best, bestOff;
-    for (straighter = 1; straighter >= 0; straighter -= 0.5) {
-      best = null;
-      for (z1 = 0.26; z1 < 0.99; z1 += 0.06) {
-        for (loft = -0.06; loft < 0.41; loft += 0.02) {
-          v = serveVia(p0, z1, T1 + loft, side * straighter);
-          off = Math.abs(v[2] - usual[2]);
-          if ((best === null || off < bestOff) && serveIsGood(p0, v)) { best = v; bestOff = off; }
+    var vz = (z1 - p0[2]) / T1;
+    var vy = (TABLE.H + R - p0[1] + 0.5 * G * T1 * T1) / T1;
+    return [Math.tan(clamp(aim, -0.22, 0.22)) * -vz, vy, vz];
+  };
+
+  // True if a serve from p0 that first bounces z1 from the net after T1 seconds, going vz towards
+  // the net and `side` times that to the right, then clears the net and comes down on the other
+  // half, each with a little to spare. (The bounce is the one in stepBall, for a ball without spin.)
+  function serveIsGood(p0, z1, T1, vz, side) {
+    var up = RESTITUTION * ((p0[1] - TABLE.H - R) / T1 + 0.5 * G * T1), on = 0.97 * vz;
+    var net = z1 / on, z2 = z1 - on * 2 * up / G, wide = TABLE.W / 2 - 0.06;
+    return up * net - 0.5 * G * net * net > TABLE.NET_H + 0.04 && z2 < -0.14 && z2 > -(TABLE.L / 2 - 0.14) &&
+      Math.abs(p0[0] + side * (p0[2] - z1)) < wide && Math.abs(p0[0] + side * (p0[2] - z2)) < wide;
+  }
+
+  // The player's serve (hitter frame == world frame): as fast as the same stroke would send a ball
+  // in a rally, but down onto the player's own half first and from there over the net, as a serve
+  // has to go. Where it bounces and how steeply is worked out for the player. A fast one bounces
+  // near the player's end of the table, or it would not come up over the net; from low down there
+  // may be none that fast, and then it is the legal serve nearest to it in speed. Nor is there from
+  // the side with the face looking outwards, so there the serve is aimed straighter, as far as the
+  // speed that wins is worth it. And it goes down from the paddle, not up in a loop, if it can.
+  PS.playerServe = function (p0, power, yaw) {
+    var speed = lerp(3.0, 6.2, clamp(power, 0, 1));           // towards the net, m/s
+    var aim = Math.tan(clamp(yaw * AIM_GAIN, -0.22, 0.22));
+    var straighter, side, z1, vz, vy, T1, off, best = null, bestOff = Infinity;
+    for (straighter = 1; straighter >= 0; straighter -= 0.25) {
+      side = aim * straighter;
+      for (z1 = 0.2; z1 < Math.min(TABLE.L / 2 - 0.05, p0[2] - 0.05); z1 += 0.04) {
+        for (vz = 1.6; vz < 7; vz += 0.1) {
+          T1 = (p0[2] - z1) / vz;
+          vy = (TABLE.H + R - p0[1] + 0.5 * G * T1 * T1) / T1;
+          off = Math.abs(vz - speed) + 1.5 * (1 - straighter) + 2 * Math.max(0, vy);
+          if (off < bestOff && serveIsGood(p0, z1, T1, vz, side)) {
+            best = [side * vz, vy, -vz];
+            bestOff = off;
+          }
         }
       }
-      if (best) return best;
     }
-    return usual;
+    return best || PS.solveServe(p0, power, 0);
   };
 
   function gauss(rng) { return (rng() + rng() + rng() - 1.5) * 2; }
@@ -283,7 +279,7 @@
   // The landing spot and flight time (hitter frame) whose shot from p0 comes through nearest to
   // the point P held by the opponent beyond the far end of the table.
   function shotThrough(p0, P, level, spin) {
-    var best = null, depths = [0.55, 0.7, 0.85, 1.0], i, j;
+    var best = null, depths = [0.55, 0.7, 0.85, 1.0, 1.1, 1.2], i, j;
     for (i = 0; i < depths.length; i++) {
       for (j = 0; j <= 2; j++) {
         var tz = -depths[i], T = lerp(level.tSlow, level.tFast, j / 2);

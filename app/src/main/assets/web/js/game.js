@@ -23,16 +23,24 @@
   var CONTACT_Y = T.H + 0.30;
   var REST_Y = T.H + 0.25;
   var WIN_SCORE = 11;
-  var TOSS_SPEED = 3.1;             // m/s upwards: the ball rises half a metre and is back in 0.63 s
+  var TOSS_G = PS.G * 0.5;          // a tossed ball floats a little, to give more time to hit it:
+  var TOSS_SPEED = 2.2;             // m/s upwards; it rises half a metre and is back in 0.9 s
+  var TOSS_FLOOR = T.H + 0.15;      // a tossed ball is hit no lower than this: hit off the table top it
+                                    // would look like a ball that had bounced there
+  var TOSS_GONE = T.H + 0.03;       // one that is not hit falls to here, and is then back in the hand
+  var TOSS_HIGH = T.H + 0.3;        // ... and no higher than this: no serve from up there is a fast one
   var TOSS_AGAIN = 0.4;             // seconds after a toss nobody hit before the next one
   var SERVE_REACH = 0.3;            // a serve is the paddle driven at the ball from within this distance
   var SERVE_TOUCH = 0.12;           // ... or the paddle seen to run into it: this near its middle, the
-  var SERVE_NUDGE = 0.3;            // blade is on the ball, and this speed towards it (m/s) will do
+  var SERVE_NUDGE = 0.3;            // blade is on the ball, and this speed (m/s) will do
+  var SERVE_LEFT = 0.5;             // a stroke made early misses if the paddle is this far off when the ball is down
+  var SERVE_WEAK = 0.25;            // ... and one weaker than this was no stroke, only the paddle being moved about
   var SERVE_WINDUP = 0.12;          // seconds a serve may wait for the stroke to reach full speed
   var MIN_POWER = 0.06;             // a ball that simply runs into a still paddle
   var TOUCHING = 0.08;              // the ball this near the middle of the blade is hit at once
   var TELEPORT = 0.6;               // a paddle that moved this far in one frame did not sweep there
   var HOME_MEMORY = 1.0;            // seconds over which "where the paddle is held" is averaged
+  var SWING_OUT = 0.7;              // seconds after a hit in which it is still away on the stroke, not held
   var REST_POSE = quat.fromAxisAngle([0, 0, 1], -0.5);
 
   function other(who) { return who === 'player' ? 'ai' : 'player'; }
@@ -63,8 +71,10 @@
     this.events = [];
     this._ev = [];
     this._gap = null;               // how far the ball was from the blade a moment ago
+    this._sinceHit = Infinity;      // seconds since the player last hit the ball
     this.toss = null;               // the player's toss under way: {v: m/s up, y: height it left from, at: time}
-    this._stroke = null;            // a serve stroke under way: its best power so far and its age
+    this._stroke = null;            // a serve stroke under way: its best power so far, the face's yaw then, its age,
+                                    // and whether it was begun while the ball was still too high to hit
     this._holdBall();
   }
 
@@ -159,7 +169,10 @@
       // one frame what took the hand many.
       pl.shown = control.shown ? control.shown.slice() : v3.lerp(pl.shown, v3.scale(v3.sub(next, prev), 1 / dtReal), 0.5);
       pl.vel = control.vel ? control.vel.slice() : pl.shown.slice();
-      pl.home = v3.lerp(pl.home, next, 1 - Math.exp(-dtReal / HOME_MEMORY));
+      // A stroke is not where the paddle is held: the bot would play its return to where the last
+      // one ended, and the player is back at ready by then.
+      this._sinceHit += dtReal;
+      if (!this.toss && this._sinceHit > SWING_OUT) pl.home = v3.lerp(pl.home, next, 1 - Math.exp(-dtReal / HOME_MEMORY));
     } else {
       pl.from = null;
       pl.vel = [0, 0, 0];
@@ -188,7 +201,7 @@
   };
 
   // Seconds from the toss until the ball is back at the height it left from.
-  Game.prototype.tossTime = function () { return 2 * TOSS_SPEED / PS.G; };
+  Game.prototype.tossTime = function () { return 2 * TOSS_SPEED / TOSS_G; };
 
   // True when the paddle is being driven at the tossed ball from close by: that is a serve. It
   // is driven by the hand's own movement (vel) or by turning the phone, which carries the paddle
@@ -209,25 +222,38 @@
   // keeps on), so that it carries the power of the whole stroke and not of its first moment.
   Game.prototype._watchServe = function (dt, dtReal) {
     var stroke = this._stroke, toss = this.toss, p = this.ball.p;
-    p[1] += toss.v * dt - PS.G * dt * dt / 2;
-    toss.v -= PS.G * dt;
+    p[1] += toss.v * dt - TOSS_G * dt * dt / 2;
+    toss.v -= TOSS_G * dt;
     if (toss.v > 0) return;                            // still on its way up
-    if (!stroke && p[1] < T.H + 0.03) {
+    var down = p[1] <= TOSS_FLOOR;
+    if (!stroke && down) {
+      if (p[1] > TOSS_GONE) return;                    // too late to hit it
       this.toss = null;
       this.serveReadyAt = this.time + TOSS_AGAIN;
       this._holdBall();
       return;
     }
     var power = clamp(Math.max(this._hitPower(), -this.player.shown[2] / PS.TUNING.powerSpeed), 0, 1);
+    var high = p[1] > TOSS_HIGH;
+    if (stroke && stroke.early && !high) {
+      // The ball has come down to a stroke made while it was still up there.
+      stroke.early = false;
+      if (stroke.power < SERVE_WEAK || v3.len(v3.sub(p, this.player.pos)) > SERVE_LEFT) stroke = this._stroke = null;
+    }
     if (!stroke) {
-      // Driven at from close by, or met like any other ball.
-      var met = this._bladeMeetsBall(1);
-      if (this._drivenAtBall() || met) this._stroke = { power: power, age: 0 };
+      // Driven at from close by, or met like any other ball; but a paddle merely held there, as
+      // the flick for the toss may have left it, serves nothing.
+      var met = this._bladeMeetsBall(1) && Math.max(v3.len(this.player.vel), v3.len(this.player.shown)) >= SERVE_NUDGE;
+      if (this._drivenAtBall() || met) this._stroke = { power: power, yaw: this._faceYaw(), age: 0, early: high };
       return;
     }
     stroke.age += dtReal;
-    if (power > stroke.power) stroke.power = power;
-    if (power < stroke.power * 0.9 || stroke.age >= SERVE_WINDUP) this._playerServe(stroke.power);
+    if (power > stroke.power) { stroke.power = power; stroke.yaw = this._faceYaw(); }
+    // However late the stroke, the ball does not wait for it further down.
+    if (down) p[1] = TOSS_FLOOR;
+    // Nor is it hit while still high up: a stroke made early keeps its power and its direction
+    // until the ball is down.
+    if (down || (!high && (power < stroke.power * 0.9 || stroke.age >= SERVE_WINDUP))) this._playerServe(stroke.power, stroke.yaw);
   };
 
   // True when the ball has just come as near to the blade as it is going to and that is within
@@ -263,7 +289,7 @@
       if (this.phase !== 'rally') continue;
       this._aiCheck();
       if (!this.playerCanHit()) this._gap = null;
-      else if (this._bladeMeetsBall((i + 1) / steps)) this._playerHit();
+      else if (this._bladeMeetsBall((i + 1) / steps)) this._playerHit(this._hitPower());
       var p = this.ball.p, r = this.rally;
       // Where an unreturned ball dropped below table height says whether it was long or wide.
       if (!r.exit && this.ball.v[1] < 0 && p[1] < T.H) r.exit = [p[0], p[2]];
@@ -286,17 +312,21 @@
     return !!r && this.phase === 'rally' && r.lastHitter === 'ai' && r.bounces === 1;
   };
 
-  Game.prototype._playerServe = function (power) {
+  // A serve is hit like any other ball: it goes the way the face looks and as hard as the stroke
+  // was, only by way of the player's own half (PS.playerServe).
+  // The way the paddle's face looks to the side, in radians to the right.
+  Game.prototype._faceYaw = function () { return PS.aimOf(quat.rotate(this.player.q, [0, 0, 1])).yaw; };
+
+  Game.prototype._playerServe = function (power, yaw) {
     var b = this.ball;
     this.toss = null;
-    b.p[1] = clamp(b.p[1], T.H + 0.15, T.H + 0.45);    // the heights every serve is good from
-    b.v = PS.solveServe(b.p, power, PS.aimOf(quat.rotate(this.player.q, [0, 0, 1])).yaw * 0.5);
+    b.v = PS.playerServe(b.p, power, yaw === undefined ? this._faceYaw() : yaw);
     b.spin = 0;
     this._afterPlayerHit(power, true);
   };
 
-  Game.prototype._playerHit = function () {
-    var b = this.ball, pl = this.player, power = this._hitPower();
+  Game.prototype._playerHit = function (power) {
+    var b = this.ball, pl = this.player;
     var aim = PS.aimOf(quat.rotate(pl.q, [0, 0, 1]));
     var shot = PS.playerShot(b.p, {
       power: power, yaw: aim.yaw, elev: aim.elev,
@@ -310,6 +340,7 @@
     var b = this.ball;
     this.phase = 'rally';
     this.rally = newRally('player', isServe);
+    this._sinceHit = 0;
     this._gap = null;
     this.events.push({ type: 'paddle', who: 'player', power: power, p: b.p.slice() });
 
