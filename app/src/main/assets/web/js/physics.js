@@ -211,13 +211,61 @@
     return { v: v, spin: spin, tx: tx, tz: tz, T: T };
   };
 
-  // A legal serve (hitter frame): one bounce on the server's half, then over the net.
-  PS.solveServe = function (p0, power, aim) {
-    var z1 = 0.62;
-    var T1 = lerp(0.30, 0.23, clamp(power, 0, 1));
+  // The serve from p0 that first bounces z1 from the net after T1 seconds; `side` is the tangent
+  // of its angle to the right.
+  function serveVia(p0, z1, T1, side) {
     var vz = (z1 - p0[2]) / T1;
-    var vy = (TABLE.H + R - p0[1] + 0.5 * G * T1 * T1) / T1;
-    return [Math.tan(clamp(aim, -0.22, 0.22)) * -vz, vy, vz];
+    return [side * -vz, (TABLE.H + R - p0[1] + 0.5 * G * T1 * T1) / T1, vz];
+  }
+
+  // True if a serve leaving p0 at v bounces once on the server's half, clears the net and comes
+  // down on the other half, each with a little to spare.
+  function serveIsGood(p0, v) {
+    var ball = new Ball(), ev = [], own = false, t, i, z0, y0;
+    ball.p = p0.slice(); ball.v = v.slice();
+    for (t = 0; t < 2; t += PS.STEP) {
+      z0 = ball.p[2]; y0 = ball.p[1];
+      ev.length = 0;
+      PS.stepBall(ball, PS.STEP, ev);
+      for (i = 0; i < ev.length; i++) {
+        if (ev[i].type !== 'bounce' || Math.abs(ev[i].x) > TABLE.W / 2 - 0.05) return false;
+        if (ev[i].side !== 'player') return own && ev[i].z < -0.12 && ev[i].z > -(TABLE.L / 2 - 0.12);
+        if (own) return false;
+        own = true;
+      }
+      if (z0 > 0 && ball.p[2] <= 0 && Math.min(y0, ball.p[1]) - R < TABLE.H + TABLE.NET_H + 0.03) return false;
+    }
+    return false;
+  }
+
+  var SERVE_BOUNCE = 0.62;   // metres from the net: where a serve first bounces, if it can
+
+  // A legal serve (hitter frame): one bounce on the server's half, then over the net and down on
+  // the other half. `power` sets how fast it goes and `aim` its angle to the right (radians).
+  //
+  // The ball is served from wherever the player holds the paddle, and the usual serve is not
+  // legal from everywhere: from low down a quick ball skims off the table too flat to clear the
+  // net, and from high up and far back a hard one flies off the end. Then the serve is looped
+  // higher or its first bounce moved: of the serves that are legal, the one nearest in speed to
+  // what was asked for. If none is, it is aimed straighter too.
+  PS.solveServe = function (p0, power, aim) {
+    var T1 = lerp(0.30, 0.23, clamp(power, 0, 1));
+    var side = Math.tan(clamp(aim, -0.22, 0.22));
+    var usual = serveVia(p0, SERVE_BOUNCE, T1, side);
+    if (serveIsGood(p0, usual)) return usual;
+    var straighter, loft, z1, v, off, best, bestOff;
+    for (straighter = 1; straighter >= 0; straighter -= 0.5) {
+      best = null;
+      for (z1 = 0.26; z1 < 0.99; z1 += 0.06) {
+        for (loft = -0.06; loft < 0.41; loft += 0.02) {
+          v = serveVia(p0, z1, T1 + loft, side * straighter);
+          off = Math.abs(v[2] - usual[2]);
+          if ((best === null || off < bestOff) && serveIsGood(p0, v)) { best = v; bestOff = off; }
+        }
+      }
+      if (best) return best;
+    }
+    return usual;
   };
 
   function gauss(rng) { return (rng() + rng() + rng() - 1.5) * 2; }

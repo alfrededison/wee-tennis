@@ -61,6 +61,44 @@ test('serves bounce once on each half at every power and angle', () => {
   }
 });
 
+test('a serve is legal from anywhere the ball can wait, low down and far back included', () => {
+  // Wherever the paddle is held, the ball waits in front of it (PS.serveSpot), from 15 cm above
+  // the table to 45 cm, and from over the end of the table to 60 cm behind it.
+  let served = 0;
+  for (const y of [0.15, 0.18, 0.22, 0.3, 0.45]) {
+    for (const z of [-0.15, 0, 0.2, 0.6]) {
+      for (const x of [-0.5, 0, 0.5]) {
+        for (const power of [0.06, 0.3, 0.6, 1]) {
+          for (const aim of [-0.22, 0, 0.22]) {
+            const p0 = [x, T.H + y, T.L / 2 + z], v = PS.solveServe(p0, power, aim);
+            // Flown in steps of two sizes: a serve that only just clears the net at one would fail at the other.
+            for (const step of [PS.STEP, 1 / 170]) {
+              const ball = new PS.Ball(), all = [];
+              ball.p = p0.slice(); ball.v = v.slice();
+              for (let i = 0; i < 600 && !ball.floored && all.length < 2; i++) PS.stepBall(ball, step, all);
+              const where = `from ${p0.map((n) => n.toFixed(2))} power ${power} aim ${aim}: ${JSON.stringify(all)}`;
+              assert.ok(all.length === 2 && all[0].type === 'bounce' && all[0].side === 'player' &&
+                all[1].type === 'bounce' && all[1].side === 'ai', where);
+            }
+            served++;
+          }
+        }
+      }
+    }
+  }
+  assert.equal(served, 720);
+  // Where a serve was legal already it is the serve it always was, and a harder swing is a faster ball.
+  const p0 = [0, T.H + 0.30, T.L / 2 + 0.2];
+  const soft = PS.solveServe(p0, 0.1, 0), hard = PS.solveServe(p0, 0.9, 0);
+  assert.ok(near(soft[2], (0.62 - p0[2]) / PS.lerp(0.30, 0.23, 0.1), 1e-9) && hard[2] < soft[2] - 0.5, `${soft} ${hard}`);
+  // From low down there is less room for speed (the ball has to be looped to clear the net), but
+  // the serve is no slower than a gentle one from higher up, and a harder swing is never a slower ball.
+  for (const y of [0.15, 0.18, 0.22]) {
+    const low = [0, T.H + y, T.L / 2], gentle = PS.solveServe(low, 0.06, 0)[2], full = PS.solveServe(low, 1, 0)[2];
+    assert.ok(full <= gentle && gentle < -2.4, `from ${y} above the table: ${gentle} gentle, ${full} at full power`);
+  }
+});
+
 test('the bot\'s serve is legal too', () => {
   const r = rng(7);
   for (let i = 0; i < 50; i++) {
