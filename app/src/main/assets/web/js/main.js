@@ -146,7 +146,7 @@
   function onMotion(m) {
     controller.onMotion(m, performance.now());
     if (calibrator) {
-      var took = calibrator.sample(m.ts, controller.tip, controller.accel, controller.speed,
+      var took = calibrator.sample(m.ts, controller.tip, controller.felt, controller.speed,
         controller.steady && controller.aimed);
       if (took) sound.table();
       if (calibrator.done()) finishCalibration();

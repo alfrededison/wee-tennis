@@ -18,6 +18,13 @@
 //     of the phone points, because nothing else about where the phone is can be known for long.
 //     Once the player has calibrated (calibrate.js), it settles instead on the spot of the table
 //     that belongs to the reach the phone is turned like.
+//
+// The acceleration a phone reports is never quite zero when the phone is not moving. (Measured on
+// a real phone lying on a table: 0.27 m/s^2. Summed as above, that alone held the paddle 17 cm
+// from where it belonged, in a direction that turned with the phone, so that after every quick
+// change of pose the paddle crept somewhere else for a second.) So whenever the phone is calm,
+// neither turning nor pushed, what it reports is taken to be that error and is subtracted from
+// then on, and the hand is taken to have stopped.
 (function (root) {
   'use strict';
   var PS = root.PS = root.PS || {};
@@ -33,6 +40,21 @@
   var MAX_GAP = 0.1;              // seconds between samples beyond which motion was lost
   var STALLED_MS = 150;           // no sample for this long: the paddle's speed is no longer known
   var STALE_MS = 1500;            // ... and for this long: the phone has gone
+  // The phone is calm while its turn rate and the acceleration it reports, both smoothed, are
+  // below these, and the latter stays as it is: in the middle of a slow reach it passes through
+  // zero too, but does not stay there. (It is what is reported that has to be small, not how far
+  // that is from the error learnt: with an error once learnt wrong, a phone at rest would never
+  // be calm again to learn better.)
+  var CALM_TURN = 0.35;           // rad/s
+  var CALM_PUSH = 0.5;            // m/s^2
+  var CALM_DRIFT = 0.15;          // m/s^2 it may change by meanwhile
+  var CALM_SMOOTH = 0.1;          // seconds the two are smoothed over
+  var CALM_FOR = 0.25;            // seconds of calm after which the hand is taken to have stopped,
+  var CALM_SPEED = 0.25;          // ... if the summed speed is no more than sensor error leaves (m/s;
+                                  // up to 0.2 in recorded play). Faster, the hand may be coasting:
+  var COAST = 1;                  // then only after this many seconds
+  var BIAS_LEARN = 0.3;           // seconds over which the acceleration's error is then learnt
+  var STOP = 0.05;                // ... and over which the summed speed is let go of
 
   // Heading of the phone's top edge in the Android world frame. Mirrors MainActivity.headingOf().
   PS.headingOf = function (q) {
@@ -67,7 +89,14 @@
     this.speed = 0;                  // rad/s
     this.velocity = [0, 0, 0];       // of the phone, game frame, m/s
     this.tip = [0, 0, -1];           // the way the top of the phone points, game frame
-    this.accel = null;               // the phone's acceleration, game frame, m/s^2
+    this.accel = null;               // the phone's acceleration, game frame, m/s^2, less its error
+    this.felt = null;                // ... and as the phone reported it (a calibration takes this one:
+                                     // it deals with the error in its own way, between two rests)
+    this.bias = [0, 0, 0];           // that error, as learnt: what the phone reports at rest (device axes)
+    this.calm = 0;                   // seconds the phone has now been calm
+    this._turn = 0;                  // the turn rate and the reported acceleration, smoothed
+    this._push = null;
+    this._calmPush = null;           // ... the latter as the calm began
     this.steady = false;             // the last sample followed straight on from the one before
     this.offset = [0, 0, 0];         // how far the phone has just moved from where it settles
     // Calibrated only: the settling spot's own movement, let go of exactly as `offset` is.
@@ -121,7 +150,25 @@
     var v = this.velocity, o = this.offset, k = PS.TUNING, i;
     var sw = this.sweep, shift = o;                  // shift: what is added to the settling spot
     this.tip = tip;
-    this.accel = finite3(m.a) ? quat.rotate(this.q, m.a) : null;
+    var felt = finite3(m.a) ? m.a : null, stopped = false;
+    if (!felt || !steady) {
+      this.calm = 0; this._turn = this.speed; this._push = felt ? felt.slice() : null;
+    } else {
+      var blend = 1 - Math.exp(-dt / CALM_SMOOTH);
+      this._turn += (this.speed - this._turn) * blend;
+      this._push = this._push ? v3.lerp(this._push, felt, blend) : felt.slice();
+      var isCalm = this._turn < CALM_TURN && v3.len(this._push) < CALM_PUSH;
+      if (isCalm && this.calm > 0 && v3.len(v3.sub(this._push, this._calmPush)) < CALM_DRIFT) {
+        this.calm += dt;
+      } else {
+        this.calm = isCalm ? dt : 0;
+        this._calmPush = this._push;
+      }
+      stopped = this.calm >= (v3.len(this.velocity) < CALM_SPEED ? CALM_FOR : COAST);
+      if (stopped) this.bias = v3.lerp(this.bias, this._push, 1 - Math.exp(-dt / BIAS_LEARN));
+    }
+    this.accel = felt ? quat.rotate(this.q, v3.sub(felt, this.bias)) : null;
+    this.felt = felt ? quat.rotate(this.q, felt) : null;
     this.steady = steady;
     if (!steady) {
       // The first sample, a gap in the stream or a Recenter: whatever happened meanwhile is
@@ -133,7 +180,8 @@
       this.jumps++;
     } else {
       var accel = k.translation > 0 ? this.accel : null;
-      var keepV = Math.exp(-dt / Math.max(k.velocityMemory, 0.01));
+      // A hand that has stopped has no speed, whatever the sum is left with.
+      var keepV = Math.exp(-dt / (stopped ? STOP : Math.max(k.velocityMemory, 0.01)));
       var keepO = Math.exp(-dt / Math.max(k.offsetMemory, 0.01));
       for (i = 0; i < 3; i++) {
         var swept = arm[i] - this.arm[i];            // how far turning alone moved the settling spot

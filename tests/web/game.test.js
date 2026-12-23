@@ -341,6 +341,75 @@ test('broken samples are ignored', () => {
   }
 });
 
+test('what a still phone reports as acceleration does not move the paddle', () => {
+  // A real phone lying on a table reports 0.27 m/s^2, along its own axes. Summed, that used to
+  // hold the paddle 17 cm from where it belonged, and move it about as the phone was turned.
+  const ERROR = [0.01, 0, -0.27];
+  const feel = (c, t, q, push) => c.onMotion({ ts: t, q: quat.mul(UNFIX, q), a: v3.add(ERROR, quat.rotate(quat.conj(q), push || [0, 0, 0])), g: [0, 0, 0], y: 0 }, t);
+  for (const cal of [null, PS.readCalibration({ c: [0, 0, -1], u: [0, 1, 0], l: [-1, 0, 0], r: [1, 0, 0] })]) {
+    const c = new PS.Controller(), name = cal ? 'calibrated' : 'plain';
+    if (cal) c.setCalibration(cal);
+    let t = 0;
+    const off = () => v3.len(v3.sub(c.pos, PS.keepInReach(c.arm.slice())));
+    for (; t < 1500; t += 10) feel(c, t, FLAT);
+    assert.ok(off() < 0.01 && v3.len(c.velocity) < 0.01, `${name}: lying still, ${off()} m off, ${v3.len(c.velocity)} m/s`);
+    assert.ok(v3.len(v3.sub(c.bias, ERROR)) < 0.02, `${name}: learnt ${c.bias}`);
+    // Turned to another pose in a quarter of a second and held there: the error turns with the
+    // phone, and the paddle must not creep off after it. (Uncalibrated, a turn is itself taken
+    // for some movement of the hand, which is let go of over the next seconds: looked at later.)
+    const to = turned(pitched(FLAT, 0.5), -0.9);
+    for (let i = 0; i <= 25; i++, t += 10) feel(c, t, quat.normalize(FLAT.map((x, k) => x + (to[k] - x) * i / 25)));
+    let worst = 0;
+    for (let i = 0; i < 500; i++, t += 10) { feel(c, t, to); if (i >= (cal ? 40 : 400)) worst = Math.max(worst, off()); }
+    assert.ok(worst < 0.02, `${name}: ${worst} m off after turning`);
+    // A real push of the hand is still shown, as far as it ever was, and then let go of.
+    let peak = 0;
+    for (let i = 0; i < 30; i++, t += 10) { feel(c, t, to, [0, 0, -moveAccel(0.3, 0.3, i / 100)]); peak = Math.max(peak, off()); }
+    assert.ok(peak > 0.2, `${name}: a 30 cm push moved the paddle ${peak} m`);
+    for (let i = 0; i < 400; i++, t += 10) feel(c, t, to);
+    assert.ok(off() < 0.02, `${name}: ${off()} m off, 4 s after the push`);
+  }
+});
+
+test('a slow reach is not taken for a hand that has stopped, and an error learnt wrong is learnt again', () => {
+  const ERROR = [0.01, 0, -0.27];
+  const start = () => {
+    const c = new PS.Controller(); let t = 0;
+    const feel = (push) => { c.onMotion({ ts: t, q: quat.mul(UNFIX, FLAT), a: v3.add(ERROR, quat.rotate(quat.conj(FLAT), push)), g: [0, 0, 0], y: 0 }, t); t += 10; };
+    for (let i = 0; i < 200; i++) feel([0, 0, 0]);
+    return { c, feel };
+  };
+  // Halfway through a slow reach the hand is not being pushed either way, but it is moving.
+  for (const [secs, least] of [[0.6, 0.2], [1, 0.15], [1.5, 0.1]]) {
+    const { c, feel } = start(), from = c.pos[2];
+    let out = 0, back = 0;
+    for (let i = 0; i < secs * 100 + 200; i++) {
+      feel([0, 0, -moveAccel(0.3, secs, i / 100)]);
+      out = Math.max(out, from - c.pos[2]); back = Math.max(back, c.pos[2] - from);
+    }
+    assert.ok(out > least && back < 0.08, `30 cm in ${secs} s: ${out.toFixed(2)} m out, then ${back.toFixed(2)} m back`);
+  }
+  // An error learnt wrong, by more than a phone may report and still be at rest, is learnt again.
+  const wrong = start();
+  wrong.c.bias = [0, 0, 0.35];
+  for (let i = 0; i < 600; i++) wrong.feel([0, 0, 0]);
+  assert.ok(v3.len(v3.sub(wrong.c.bias, ERROR)) < 0.02, `still ${wrong.c.bias}`);
+  // A hand coasting along at speed feels no push either, and is not stopped for that.
+  const coast = start();
+  for (let i = 0; i < 30; i++) coast.feel([0, 0, -6]);
+  const before = -coast.c.velocity[2];
+  for (let i = 0; i < 65; i++) coast.feel([0, 0, 0]);
+  assert.ok(-coast.c.velocity[2] > 0.2 * before, `${before} m/s, then ${-coast.c.velocity[2]}`);
+  // A push that builds up slowly and ends sharply, then rest: the paddle comes home, whatever was learnt.
+  for (const top of [0.8, 1.2, 1.5]) {
+    const { c, feel } = start();
+    for (let i = 0; i < 150; i++) feel([top * i / 150, 0, 0]);
+    for (let i = 0; i < 30; i++) feel([top * (1 - i / 30), 0, 0]);
+    for (let i = 0; i < 600; i++) feel([0, 0, 0]);
+    assert.ok(v3.len(v3.sub(c.bias, ERROR)) < 0.02 && v3.len(v3.sub(c.pos, c.arm)) < 0.02, `ramp to ${top}: learnt ${c.bias}, paddle ${c.pos}`);
+  }
+});
+
 // ---- calibration ---------------------------------------------------------------------------
 
 const pitched = (q, up) => quat.mul(quat.fromAxisAngle([1, 0, 0], up), q);
@@ -367,7 +436,7 @@ function Hand(c, calibrator, bias) {
 Hand.prototype._sample = function (pose, accel) {
   sense(this.c, this.t, turned(pitched(FLAT, pose.pitch), pose.yaw), accel.map((a, i) => a + this.bias[i]));
   const k = this.calibrator;
-  if (k && k.sample(this.t, this.c.tip, this.c.accel, this.c.speed, this.c.steady)) this.taken.push(k.step);
+  if (k && k.sample(this.t, this.c.tip, this.c.felt, this.c.speed, this.c.steady)) this.taken.push(k.step);
   this.t += 10;
 };
 Hand.prototype.hold = function (ms) {
