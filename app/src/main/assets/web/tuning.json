@@ -1,0 +1,14 @@
+[
+  {"key": "translation", "label": "Hand movement", "hint": "How far the paddle moves when you move the phone.", "min": 0, "max": 4, "step": 0.1, "value": 1.6},
+  {"key": "offsetMemory", "label": "Hold time", "hint": "Seconds a move is kept before the paddle drifts back to rest. Longer holds a reach, but lets sensor error build up.", "min": 0.2, "max": 3, "step": 0.1, "value": 0.8},
+  {"key": "velocityMemory", "label": "Speed memory", "hint": "Seconds the phone's speed is trusted for. Longer follows slow moves better, but the paddle wanders more after a swing.", "min": 0.1, "max": 2, "step": 0.1, "value": 0.5},
+  {"key": "smoothing", "label": "Smoothing", "hint": "Seconds of smoothing on the drawn paddle. More is steadier, less is snappier.", "min": 0, "max": 0.1, "step": 0.01, "value": 0.02},
+  {"key": "reachX", "label": "Tilt reach: sideways", "hint": "Metres the resting paddle shifts sideways when the top of the phone points fully sideways.", "min": 0, "max": 0.8, "step": 0.05, "value": 0.3},
+  {"key": "reachY", "label": "Tilt reach: up and down", "hint": "Metres the resting paddle shifts up when the top of the phone points straight up.", "min": 0, "max": 0.6, "step": 0.05, "value": 0.2},
+  {"key": "reachZ", "label": "Tilt reach: forward", "hint": "Metres the resting paddle shifts forward when the top of the phone points at the TV.", "min": 0, "max": 0.6, "step": 0.05, "value": 0.25},
+  {"key": "overlap", "label": "Turn and move overlap", "hint": "How much of a turn's sweep is taken to be in the hand movement already. Lower exaggerates swings, higher damps them.", "min": 0, "max": 1, "step": 0.1, "value": 0.5},
+  {"key": "hitRadius", "label": "Hit zone", "hint": "Metres from the middle of the paddle within which the ball is hit. Bigger is easier.", "min": 0.1, "max": 0.6, "step": 0.02, "value": 0.24},
+  {"key": "powerSpeed", "label": "Swing for full power", "hint": "Paddle speed in m/s that gives a full-power shot. Lower makes every swing hit harder.", "min": 1, "max": 8, "step": 0.5, "value": 3},
+  {"key": "serveSpeed", "label": "Serve swing", "hint": "Speed in m/s the paddle must be driven at the waiting ball to serve. Raise it if serves go off by themselves.", "min": 0.3, "max": 3, "step": 0.1, "value": 0.9},
+  {"key": "feed", "label": "Ball comes to you", "hint": "How much the bot plays the ball to where you hold the paddle, on top of the level. 0 turns it off.", "min": 0, "max": 2, "step": 0.1, "value": 1}
+]

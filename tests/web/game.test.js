@@ -1,0 +1,610 @@
+// Run with: node --test tests/web/
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const js = path.join(__dirname, '../../app/src/main/assets/web/js');
+for (const f of ['vec.js', 'physics.js', 'controller.js', 'game.js']) require(path.join(js, f));
+const PS = globalThis.PS;
+const { quat, v3, TABLE: T } = PS;
+
+function rng(seed) {                     // mulberry32
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Flies a ball until it reaches the floor and returns everything it touched.
+function fly(p, v, spin) {
+  const ball = new PS.Ball();
+  ball.p = p.slice(); ball.v = v.slice(); ball.spin = spin || 0;
+  const all = [];
+  for (let i = 0; i < 240 * 6 && !ball.floored; i++) PS.stepBall(ball, PS.STEP, all);
+  return all;
+}
+const near = (a, b, eps) => Math.abs(a - b) <= eps;
+
+test('a solved shot lands where it was aimed', () => {
+  for (const spin of [-0.7, 0, 0.7]) {
+    const p0 = [0.3, T.H + 0.25, 1.6];
+    const ev = fly(p0, PS.solveShot(p0, -0.4, -0.9, 0.55, spin), spin);
+    assert.equal(ev[0].type, 'bounce');
+    assert.equal(ev[0].side, 'ai');
+    assert.ok(near(ev[0].x, -0.4, 0.02) && near(ev[0].z, -0.9, 0.03), JSON.stringify(ev[0]));
+  }
+});
+
+test('a ball too low to clear the net is stopped by it and drops on the hitter\'s side', () => {
+  const p0 = [0, T.H + 0.08, 1.2];
+  const ev = fly(p0, [0, 1.0, -6], 0);
+  assert.equal(ev[0].type, 'net');
+  assert.equal(ev[1].type, 'bounce');
+  assert.equal(ev[1].side, 'player');
+});
+
+test('serves bounce once on each half at every power and angle', () => {
+  for (let power = 0; power <= 1.001; power += 0.1) {
+    for (const aim of [-0.5, -0.2, 0, 0.2, 0.5]) {
+      const p0 = [0, T.H + 0.30, T.L / 2 + 0.2];
+      const ev = fly(p0, PS.solveServe(p0, power, aim), 0);
+      const where = `power ${power.toFixed(1)} aim ${aim}: ${JSON.stringify(ev.slice(0, 3))}`;
+      assert.equal(ev[0].type, 'bounce', where);
+      assert.equal(ev[0].side, 'player', where);
+      assert.equal(ev[1].type, 'bounce', where);
+      assert.equal(ev[1].side, 'ai', where);
+    }
+  }
+});
+
+test('the bot\'s serve is legal too', () => {
+  const r = rng(7);
+  for (let i = 0; i < 50; i++) {
+    const p0 = [0, T.H + 0.30, -(T.L / 2 + 0.2)];
+    const ev = fly(p0, PS.aiServe(p0, r).v, 0);
+    assert.deepEqual(ev.slice(0, 2).map((e) => e.type + ':' + e.side), ['bounce:ai', 'bounce:player']);
+  }
+});
+
+test('a clean paddle face returns the ball onto the table from anywhere in reach', () => {
+  for (const y of [0.08, 0.2, 0.4, 0.6]) {
+    for (const z of [T.L / 2 - 0.4, T.L / 2 + 0.2, T.L / 2 + 0.8]) {
+      for (const power of [0, 0.5, 1]) {
+        const p0 = [0.2, T.H + y, z];
+        const shot = PS.playerShot(p0, { power, yaw: 0, elev: 0.1, brush: 0 });
+        const ev = fly(p0, shot.v, shot.spin);
+        assert.equal(ev[0].type + ':' + ev[0].side, 'bounce:ai', `y ${y} z ${z} power ${power}`);
+      }
+    }
+  }
+});
+
+test('an open face sends a hard shot long, a closed face sends it short of the net', () => {
+  const p0 = [0, T.H + 0.25, T.L / 2 + 0.2];
+  const open = PS.playerShot(p0, { power: 0.9, yaw: 0, elev: 1.0, brush: 0 });
+  assert.equal(fly(p0, open.v, open.spin)[0].type, 'floor');
+  const closed = PS.playerShot(p0, { power: 0.5, yaw: 0, elev: -1.0, brush: 0 });
+  const first = fly(p0, closed.v, closed.spin)[0];
+  assert.ok(first.type === 'net' || first.side === 'player', JSON.stringify(first));
+});
+
+test('turning the paddle face right sends the ball right', () => {
+  const p0 = [0, T.H + 0.25, T.L / 2 + 0.2];
+  const left = PS.playerShot(p0, { power: 0.5, yaw: -0.5, elev: 0, brush: 0 });
+  const right = PS.playerShot(p0, { power: 0.5, yaw: 0.5, elev: 0, brush: 0 });
+  assert.ok(left.tx < -0.2 && right.tx > 0.2);
+});
+
+test('Recenter maps the direction the phone points to "towards the screen"', () => {
+  for (const heading of [0, 0.9, -2.4, 3.0]) {
+    // Phone lying flat, top edge pointing along `heading` in Android's world frame.
+    const flat = quat.fromAxisAngle([0, 0, 1], -heading);
+    assert.ok(near(PS.headingOf(flat), heading, 1e-9));
+
+    const c = new PS.Controller();
+    c.onMotion({ ts: 0, q: flat, g: [0, 0, 0], a: [0, 0, 0], y: heading }, 0);
+    const tip = quat.rotate(c.q, [0, 1, 0]);
+    assert.ok(near(tip[0], 0, 1e-9) && near(tip[1], 0, 1e-9) && near(tip[2], -1, 1e-9), String(tip));
+
+    // Turn it 0.3 rad to the right: the tip swings to +x.
+    c.onMotion({ ts: 10, q: quat.fromAxisAngle([0, 0, 1], -(heading + 0.3)), g: [0, 0, 0], a: [0, 0, 0], y: heading }, 10);
+    assert.ok(near(quat.rotate(c.q, [0, 1, 0])[0], Math.sin(0.3), 1e-9));
+
+    // Raise it upright like a paddle: tip up, the face square to the table.
+    const upright = quat.mul(flat, quat.fromAxisAngle([1, 0, 0], Math.PI / 2));
+    c.onMotion({ ts: 20, q: upright, g: [0, 0, 0], a: [0, 0, 0], y: heading }, 20);
+    assert.ok(near(quat.rotate(c.q, [0, 1, 0])[1], 1, 1e-9));
+    const face = quat.rotate(c.q, [0, 0, 1]);
+    assert.ok(near(Math.abs(face[2]), 1, 1e-9), String(face));
+  }
+});
+
+// ---- the phone as the paddle ---------------------------------------------------------------
+
+const UNFIX = quat.conj(quat.fromAxisAngle([1, 0, 0], -Math.PI / 2));
+const FLAT = quat.fromAxisAngle([1, 0, 0], -Math.PI / 2);      // pointing at the screen, screen up
+const UP = quat.identity();                                    // upright, screen facing the player
+const ON_EDGE = quat.mul(FLAT, quat.fromAxisAngle([0, 1, 0], Math.PI / 2));
+const turned = (q, right) => quat.mul(quat.fromAxisAngle([0, 1, 0], -right), q);   // about the vertical
+
+// Feeds the controller one sensor sample for a phone with orientation q (game frame, already
+// recentred) whose hand is accelerating by `accel` (game frame, m/s^2).
+function sense(c, t, q, accel, extra) {
+  const m = { ts: t, q: quat.mul(UNFIX, q), a: quat.rotate(quat.conj(q), accel || [0, 0, 0]), y: 0 };
+  c.onMotion(Object.assign(m, extra), t);
+}
+// Acceleration at time s (seconds) of a hand moving `dist` metres in `secs`, starting and ending still.
+const moveAccel = (dist, secs, s) => {
+  const u = s / secs;
+  return u < 0 || u > 1 ? 0 : dist / (secs * secs) * (60 * u - 180 * u * u + 120 * u * u * u);
+};
+
+test('the paddle is where the phone points', () => {
+  const at = (q) => { const c = new PS.Controller(); sense(c, 0, q); return c.control().pos; };
+  const ahead = at(FLAT);
+  assert.deepEqual(ahead.map((v) => +v.toFixed(6)), PS.PADDLE_REST.map((v) => +v.toFixed(6)));
+  const right = at(turned(FLAT, 0.8)), left = at(turned(FLAT, -0.8)), up = at(UP);
+  assert.ok(right[0] > 0.15 && near(left[0], -right[0], 1e-9), `right ${right}, left ${left}`);
+  assert.ok(right[2] > ahead[2], 'pointing aside brings the paddle back towards the player');
+  assert.ok(up[1] > ahead[1] + 0.15 && near(up[0], 0, 1e-9), `up ${up}`);
+  // It turns with the phone too: the control carries the phone's own orientation.
+  const c = new PS.Controller();
+  sense(c, 0, turned(ON_EDGE, 0.5));
+  const tip = quat.rotate(c.control().q, [0, 1, 0]);
+  assert.ok(near(tip[0], Math.sin(0.5), 1e-9) && near(tip[2], -Math.cos(0.5), 1e-9), String(tip));
+});
+
+test('moving the hand moves the paddle the same way', () => {
+  const moves = {
+    right: [0.3, 0, 0], left: [-0.3, 0, 0], forward: [0, 0, -0.3], back: [0, 0, 0.3], up: [0, 0.3, 0], down: [0, -0.3, 0]
+  };
+  for (const name of Object.keys(moves)) {
+    const dir = moves[name], axis = dir.findIndex((v) => v !== 0);
+    for (const q of [FLAT, ON_EDGE, turned(ON_EDGE, 0.6), UP, turned(UP, -1.2)]) {
+      const c = new PS.Controller();
+      let t = 0, farthest = 0, start = null;
+      for (let i = 0; i < 30; i++, t += 10) sense(c, t, q);
+      start = c.control().pos.slice();
+      for (let i = 0; i <= 40; i++, t += 10) {
+        const a = moveAccel(1, 0.4, i / 100);
+        sense(c, t, q, dir.map((d) => d * a));
+        const moved = (c.control().pos[axis] - start[axis]) * Math.sign(dir[axis]);
+        farthest = Math.max(farthest, moved);
+      }
+      assert.ok(farthest > 0.2 && farthest < 0.36, `${name}: paddle moved ${farthest.toFixed(2)} m for a 0.3 m move`);
+      // Its speed is the hand's: 1.875 * 0.3 m / 0.4 s at the middle of such a move.
+      // Held still afterwards, it settles back: only the phone's orientation can be known for
+      // longer than a moment. It does not swing out the other side on the way.
+      let overshoot = 0;
+      for (let i = 0; i < 300; i++, t += 10) {
+        sense(c, t, q);
+        overshoot = Math.max(overshoot, (start[axis] - c.control().pos[axis]) * Math.sign(dir[axis]));
+      }
+      assert.ok(overshoot < 0.08, `${name}: swung ${overshoot.toFixed(2)} m back past where it started`);
+      assert.ok(near(c.control().pos[axis], start[axis], 0.02), `${name}: settled at ${c.control().pos}`);
+    }
+  }
+});
+
+test('a still phone gives a still paddle, even when the sensor is a little off', () => {
+  const c = new PS.Controller();
+  sense(c, 0, ON_EDGE);
+  const start = c.control().pos.slice();
+  for (let t = 10; t < 6000; t += 10) {
+    sense(c, t, ON_EDGE, [0.08, -0.06, 0.07]);
+    const p = c.control().pos;
+    assert.ok(p.every((v, i) => near(v, start[i], 0.06)), `drifted to ${p} after ${t} ms`);
+  }
+});
+
+test('samples lost mid-move put the paddle where the arm is, not somewhere wild', () => {
+  const c = new PS.Controller();
+  let t = 0;
+  for (; t < 300; t += 10) sense(c, t, FLAT);
+  for (let i = 0; i < 15; i++, t += 10) sense(c, t, FLAT, [moveAccel(0.4, 0.4, i / 100), 0, 0]);
+  assert.ok(c.control().pos[0] > 0.02);
+  t += 160;                                             // a Wi-Fi stall
+  sense(c, t, FLAT, [moveAccel(0.4, 0.4, 0.31), 0, 0]);
+  assert.deepEqual(c.control().pos.map((v) => +v.toFixed(6)), PS.PADDLE_REST.map((v) => +v.toFixed(6)));
+});
+
+test('without a gyroscope the turn rate comes from the change in orientation', () => {
+  const c = new PS.Controller();
+  for (let i = 0; i < 20; i++) sense(c, i * 10, turned(ON_EDGE, 1.2 - i * 0.09));
+  assert.ok(near(c.speed, 9, 0.05), String(c.speed));
+  assert.ok(near(c.control().spin, c.speed, 1e-12));
+});
+
+test('a gentle move with a pause in the middle still goes the right way', () => {
+  // Speed up for 0.2 s, coast for 0.3 s, brake for 0.2 s: 0.3 m to the right in all.
+  const c = new PS.Controller();
+  let t = 0, farthest = 0, back = 0;
+  for (; t < 300; t += 10) sense(c, t, UP);
+  const start = c.control().pos[0];
+  for (let i = 0; i < 300; i++, t += 10) {
+    const a = i < 20 ? 3 : i < 50 ? 0 : i < 70 ? -3 : 0;
+    sense(c, t, UP, [a, 0, 0]);
+    farthest = Math.max(farthest, c.control().pos[0] - start);
+    back = Math.max(back, start - c.control().pos[0]);
+  }
+  assert.ok(farthest > 0.15, `went ${farthest.toFixed(2)} m right`);
+  assert.ok(back < 0.08, `then ${back.toFixed(2)} m out the other side`);
+});
+
+test('how fast the paddle moves is timed by the phone, not by when its samples arrive', () => {
+  const smooth = new PS.Controller(), bursty = new PS.Controller();
+  let fastest = 0;
+  for (let i = 0; i < 60; i++) {
+    const m = { ts: i * 10, q: quat.mul(UNFIX, UP), a: [moveAccel(0.3, 0.4, (i - 20) / 100), 0, 0], g: [0, 0, 0], y: 0 };
+    smooth.onMotion(m, i * 10);
+    bursty.onMotion(m, Math.ceil(i / 15) * 150);          // delivered fifteen at a time
+    assert.deepEqual(bursty.control().vel, smooth.control().vel);
+    assert.deepEqual(bursty.control().pos, smooth.control().pos);
+    fastest = Math.max(fastest, smooth.control().vel[0]);
+  }
+  // A 0.3 m move in 0.4 s peaks at 1.4 m/s.
+  assert.ok(fastest > 1.0 && fastest < 1.5, String(fastest));
+});
+
+test('when the stream stalls mid-swing, the swing stops counting', () => {
+  // A hard push towards the net whose samples stop arriving 200 ms in (Wi-Fi).
+  const c = new PS.Controller();
+  let t = 0;
+  for (; t < 500; t += 10) sense(c, t, UP);
+  for (let i = 0; i < 20; i++, t += 10) sense(c, t, UP, [0, 0, -moveAccel(0.6, 0.4, i / 100)], { g: [0, 6, 0] });
+  const last = t - 10;
+  assert.ok(c.control(last).vel[2] < -2 && c.control(last).spin > 5, 'the push is under way');
+  // Short gaps between bursts of samples are normal and do not count as a stall.
+  assert.ok(c.control(last + 100).vel[2] < -2);
+  assert.deepEqual(c.control(last + 300).vel, [0, 0, 0]);
+  assert.equal(c.control(last + 300).spin, 0);
+  // A ball that then runs into the frozen paddle is blocked softly, not smashed.
+  const a = incoming(7, Z_MEET);
+  const frozen = () => Object.assign(c.control(last + 300), { pos: a.at });
+  const hit = playOut(a.game, frozen, 600);
+  assert.ok(hit && hit.power < 0.1, JSON.stringify(hit));
+});
+
+test('the phone\'s settings screen lists exactly the page\'s settings, with the same values', () => {
+  const spec = require(path.join(js, '../tuning.json'));
+  assert.deepEqual(spec.map((it) => it.key).sort(), Object.keys(PS.TUNING).sort());
+  for (const it of spec) {
+    assert.match(it.key, /^[A-Za-z]+$/);
+    assert.equal(it.value, PS.TUNING[it.key], it.key);
+    assert.ok(it.label && it.hint && it.step > 0 && it.min <= it.value && it.value <= it.max, it.key);
+    const steps = (it.max - it.min) / it.step, at = (it.value - it.min) / it.step;
+    assert.ok(near(steps, Math.round(steps), 1e-6) && near(at, Math.round(at), 1e-6), `${it.key} is not on its slider's steps`);
+  }
+  const before = PS.TUNING.hitRadius;
+  assert.ok(PS.tune('hitRadius', 0.3) && PS.TUNING.hitRadius === 0.3);
+  for (const bad of [NaN, Infinity, -1, 1e9, '0.5', null]) assert.equal(PS.tune('hitRadius', bad), false);
+  assert.equal(PS.tune('toString', 1), false);
+  assert.equal(PS.TUNING.hitRadius, 0.3);
+  PS.TUNING.hitRadius = before;
+});
+
+test('broken samples are ignored', () => {
+  const c = new PS.Controller();
+  sense(c, 0, UP);
+  sense(c, 10, UP);
+  const before = JSON.stringify(c.control());
+  c.onMotion({ ts: 20, q: [NaN, 0, 0, 1], a: [0, 0, 0], y: 0 }, 20);
+  c.onMotion({ ts: NaN, q: [0, 0, 0, 1], a: [0, 0, 0], y: 0 }, 20);
+  c.onMotion({ ts: 20, q: [0, 0, 1], y: 0 }, 20);
+  assert.equal(JSON.stringify(c.control()), before);
+  for (const extra of [{ a: [NaN, 0, 0] }, { a: null }, { g: [1, NaN, 0] }, { ts: 10 }, { ts: 5 }]) {
+    c.onMotion(Object.assign({ ts: 30, q: quat.mul(UNFIX, UP), a: [0, 0, 0], g: [0, 0, 0], y: 0 }, extra), 30);
+    const ctl = c.control();
+    assert.ok(ctl.pos.concat(ctl.vel, [ctl.spin]).every(Number.isFinite), JSON.stringify(extra));
+  }
+});
+
+// ---- the paddle meeting the ball -----------------------------------------------------------
+
+const FAR = { pos: [1.3, 1.7, 2.9], q: PS.poseFromAim(0, 0), spin: 0 };
+
+// Runs the bot's serve until the ball is the player's to hit, the paddle kept out of the way,
+// and returns where the ball will cross the depth `z` and how many frames from now.
+function incoming(seed, z) {
+  const game = new PS.Game({ rng: rng(seed), level: 'easy' });
+  game.startMatch();
+  game.server = 'ai';
+  game.beginServe();
+  for (let i = 0; i < 600 && !game.playerCanHit(); i++) game.update(1 / 60, null);
+  assert.ok(game.playerCanHit());
+  const meet = PS.predict(game.ball, 3, (ball) => ball.p[2] >= z);
+  game.events.length = 0;
+  return { game, at: meet.p, frames: meet.t / game.level().timeScale * 60 };
+}
+// Plays frames with the paddle at control(i) until the point is decided or the player hits.
+function playOut(game, control, frames) {
+  for (let i = 0; i < frames; i++) {
+    game.update(1 / 60, control(i));
+    const hit = game.events.find((e) => e.type === 'paddle' && e.who === 'player');
+    if (hit) return hit;
+    if (game.phase === 'point') return null;
+  }
+  return null;
+}
+const Z_MEET = PS.PADDLE_REST[2] + 0.2;
+// A paddle that travels straight forward at `speed` m/s and is at `at` after `frames` frames.
+const strokeTo = (at, frames, speed, q, aside) => (i) => ({
+  pos: [at[0] + (aside || 0), at[1], at[2] + speed * (frames - i) / 60], q: q || PS.poseFromAim(0, 0), spin: 0
+});
+
+test('a paddle held in the ball\'s path blocks it back softly; held beside it, it misses', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    for (const q of [PS.poseFromAim(0, 0.1), ON_EDGE, FLAT]) {          // however it is turned
+      const a = incoming(seed, Z_MEET);
+      const hit = playOut(a.game, () => ({ pos: a.at, q, spin: 0 }), 600);
+      assert.ok(hit && hit.power < 0.1, `seed ${seed}: ${JSON.stringify(hit)}`);
+      assert.ok(near(hit.p[2], Z_MEET, 0.1), `met at ${hit.p}`);
+    }
+    const b = incoming(seed, Z_MEET);
+    const beside = [b.at[0] + 0.45, b.at[1], b.at[2]];
+    assert.equal(playOut(b.game, () => ({ pos: beside, q: PS.poseFromAim(0, 0.1), spin: 0 }), 600), null);
+    assert.equal(b.game.lastPoint.winner, 'ai');
+  }
+});
+
+test('the faster the paddle goes through the ball, the harder the shot', () => {
+  let last = 0;
+  for (const speed of [0.5, 1, 1.8, 2.6]) {
+    const a = incoming(7, Z_MEET);
+    const hit = playOut(a.game, strokeTo(a.at, Math.round(a.frames), speed), 600);
+    assert.ok(hit, `no hit at ${speed} m/s`);
+    assert.ok(near(hit.power, speed / PS.TUNING.powerSpeed, 0.08), `${speed} m/s gave power ${hit.power}`);
+    assert.ok(hit.power > last);
+    last = hit.power;
+    assert.ok(a.game.ball.v[2] < 0, 'the ball goes back towards the bot');
+  }
+});
+
+test('a stroke that passes beside the ball, or too early, does not hit it', () => {
+  for (const aside of [0.4, -0.4]) {
+    const a = incoming(7, Z_MEET);
+    assert.equal(playOut(a.game, strokeTo(a.at, Math.round(a.frames), 2.5, null, aside), 600), null, `aside ${aside}`);
+  }
+  // Too early: the stroke is over and the paddle back out of the way before the ball arrives.
+  const b = incoming(7, Z_MEET);
+  const n = Math.round(b.frames);
+  const early = (i) => i < n - 12 ? strokeTo(b.at, n - 12, 2.5)(i) : FAR;
+  assert.equal(playOut(b.game, early, 600), null);
+});
+
+test('the ball leaves the way the paddle face is turned; met edge-on, it goes straight', () => {
+  const sideways = (q) => {
+    const a = incoming(7, Z_MEET);
+    assert.ok(playOut(a.game, strokeTo(a.at, Math.round(a.frames), 1.5, q), 600));
+    return a.game.ball.v[0];                      // sideways speed off the paddle
+  };
+  const left = sideways(PS.poseFromAim(-0.5, 0.1)), middle = sideways(PS.poseFromAim(0, 0.1));
+  const right = sideways(PS.poseFromAim(0.5, 0.1));
+  assert.ok(left < middle - 0.3 && middle < right - 0.3, `${left} ${middle} ${right}`);
+  assert.ok(near(sideways(ON_EDGE), middle, 0.05) && near(sideways(turned(ON_EDGE, 0.2)), middle, 0.05));
+});
+
+test('pulling the paddle back as the ball arrives only blocks it', () => {
+  const a = incoming(7, Z_MEET);
+  const n = Math.round(a.frames);
+  const pull = (i) => ({ pos: [a.at[0], a.at[1], a.at[2] - 0.3 + 2 * (i - n + 9) / 60], q: PS.poseFromAim(0, 0), spin: 0 });
+  const hit = playOut(a.game, pull, n + 30);
+  assert.ok(hit && hit.power < 0.1, JSON.stringify(hit));
+});
+
+test('a paddle that moved while the game was paused has not hit anything', () => {
+  const a = incoming(7, Z_MEET);
+  const n = Math.round(a.frames) - 8;
+  // Wait on the near side of the ball's path until it is close, pause, and come back from the
+  // pause on the far side of it.
+  const near1 = { pos: [a.at[0], a.at[1], a.at[2] + 0.5], q: PS.poseFromAim(0, 0), spin: 0 };
+  const far1 = { pos: [a.at[0], a.at[1], a.at[2] - 0.9], q: PS.poseFromAim(0, 0), spin: 0 };
+  assert.equal(playOut(a.game, () => near1, n), null);
+  a.game.paused = true;
+  for (let i = 0; i < 30; i++) a.game.update(1 / 60, i < 15 ? near1 : far1);
+  a.game.paused = false;
+  assert.equal(playOut(a.game, () => far1, 3), null);
+});
+
+test('the bot plays the ball to where the paddle is held: mostly on Easy, seldom on Hard', () => {
+  const blocked = (level, hold) => {
+    let hits = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const game = new PS.Game({ rng: rng(seed * 7), level });
+      game.startMatch();
+      game.server = 'ai';
+      game.beginServe();
+      // The paddle is simply held there; the bot serves, then returns what comes back.
+      let seen = 0;
+      for (let i = 0; i < 60 * 12 && game.phase !== 'point'; i++) {
+        game.update(1 / 60, { pos: hold, q: PS.poseFromAim(0, 0.1), spin: 0 });
+        seen += game.events.filter((e) => e.type === 'paddle' && e.who === 'player').length;
+        game.events.length = 0;
+      }
+      if (seen > 0) hits++;
+    }
+    return hits;
+  };
+  for (const hold of [[0, T.H + 0.25, T.L / 2 + 0.4], [-0.4, T.H + 0.2, T.L / 2 + 0.5], [0.45, T.H + 0.35, T.L / 2 + 0.3]]) {
+    const easy = blocked('easy', hold), hard = blocked('hard', hold);
+    assert.ok(easy >= 24, `easy: the ball reached the paddle held at ${hold} in ${easy} of 30 points`);
+    assert.ok(hard <= easy - 6, `hard ${hard} of 30, easy ${easy} of 30`);
+  }
+});
+
+function serving(seed) {
+  const game = new PS.Game({ rng: rng(seed) });
+  game.startMatch();
+  assert.ok(game.phase === 'serve' && game.server === 'player');
+  return game;
+}
+const held = (pos, q) => () => ({ pos, q: q || PS.poseFromAim(0, 0), spin: 0 });
+
+test('the ball waits to be served just in front of wherever the paddle is held', () => {
+  for (const hold of [PS.PADDLE_REST, [-0.35, T.H + 0.3, T.L / 2 + 0.5], [0.3, T.H + 0.15, T.L / 2 + 0.7]]) {
+    const game = serving(1);
+    assert.equal(playOut(game, held(hold), 240), null);                 // holding it there serves nothing
+    const ball = game.ball.p;
+    assert.ok(near(ball[0], hold[0], 0.02) && near(ball[1], hold[1], 0.06), `ball ${ball}, paddle ${hold}`);
+    assert.ok(ball[2] < hold[2] - 0.15 && ball[2] > hold[2] - 0.3, `ball ${ball}, paddle ${hold}`);
+  }
+});
+
+test('a serve is the paddle driven at the waiting ball, and carries the stroke\'s speed', () => {
+  for (const q of [PS.poseFromAim(0, 0), ON_EDGE, turned(UP, -1.3)]) {
+    const game = serving(1);
+    const hold = [0.1, T.H + 0.25, T.L / 2 + 0.45];
+    playOut(game, held(hold, q), 120);
+    // From rest, speeding up at 12 m/s^2 towards the ball: the serve goes when it gets there.
+    const push = (i) => ({ pos: [hold[0], hold[1], hold[2] - 6 * (i / 60) * (i / 60)], q, spin: 0 });
+    const hit = playOut(game, push, 30);
+    assert.ok(hit && hit.power > 0.5, JSON.stringify(hit));
+    assert.equal(game.phase, 'rally');
+    assert.ok(PS.predict(game.ball, 3, (ball, b) => b.length >= 2 && b[0].side === 'player' && b[1].side === 'ai'),
+      'the serve bounces on each half');
+  }
+  // Easing the paddle into the ball is not a serve, nor is a stroke away from it or beside it.
+  const still = serving(2), hold = [0, T.H + 0.25, T.L / 2 + 0.45];
+  playOut(still, held(hold), 120);
+  const at = (dx, dz) => (i) => ({ pos: [hold[0] + dx * i / 60, hold[1], hold[2] + dz * i / 60], q: PS.poseFromAim(0, 0), spin: 0 });
+  assert.equal(playOut(still, at(0, -0.4), 30), null, 'eased into the ball');
+  const away = serving(2);
+  playOut(away, held(hold), 120);
+  assert.equal(playOut(away, at(0, 2), 12), null, 'pulled away from the ball');
+  const beside = serving(2);
+  playOut(beside, held(hold), 120);
+  assert.equal(playOut(beside, at(2, 0), 12), null, 'swung sideways past the ball');
+  assert.ok(still.phase === 'serve' && away.phase === 'serve' && beside.phase === 'serve');
+});
+
+// The phone carried round on the end of a forearm `radius` long, pointing `angle(i)` to the
+// right of the screen at sample i: orientation, turn rate and the acceleration that goes with it.
+function forearm(c, game, angle, radius, samples) {
+  const at = (i) => [radius * Math.sin(angle(i)), 0, -radius * Math.cos(angle(i))];
+  let hit = null, farthest = 0;
+  const start = () => c.control().pos;
+  let from = null;
+  for (let i = 0; i < samples && !hit; i++) {
+    const q = turned(ON_EDGE, angle(i));
+    const accel = [0, 1, 2].map((k) => (at(i + 1)[k] - 2 * at(i)[k] + at(i - 1)[k]) * 1e4);
+    sense(c, i * 10, q, accel, { g: quat.rotate(quat.conj(q), [0, -(angle(i + 1) - angle(i)) * 100, 0]) });
+    if (i === 100) from = start().slice();
+    if (from) farthest = Math.max(farthest, from[0] - c.control().pos[0]);
+    if (i % 2 === 0) hit = playOut(game, () => c.control(), 1);
+  }
+  return { hit, farthest };
+}
+
+test('the phone swung like a forehand serves; held, or turned over slowly, it does not', () => {
+  // Held out to the right for a second and a half, then swept round to the front-left at 8 rad/s.
+  const swing = (i) => Math.max(-0.5, 1.2 - Math.max(0, i - 150) * 0.08);
+  const a = forearm(new PS.Controller(), serving(4), swing, 0.35, 400);
+  assert.ok(a.hit && a.hit.power > 0.5, JSON.stringify(a.hit));
+  // The paddle travelled with the phone: the phone went 0.33 m to the left before the ball.
+  assert.ok(a.farthest > 0.15, `paddle went ${a.farthest.toFixed(2)} m left`);
+  assert.equal(forearm(new PS.Controller(), serving(4), () => 0.4, 0.35, 400).hit, null);
+  assert.equal(forearm(new PS.Controller(), serving(4), (i) => 0.4 + 0.03 * Math.sin(i / 7), 0.35, 400).hit, null);
+  assert.equal(forearm(new PS.Controller(), serving(4), (i) => 1.2 - Math.min(1.7, Math.max(0, i - 150) * 0.008), 0.35, 500).hit, null);
+});
+
+test('a swing recorded from a real phone moves the paddle forward and back, and serves', () => {
+  // 2.5 s from a Galaxy Note held face-on to the screen, tip to the left: about a second of
+  // waiting, then one backhand swing of roughly 2 m/s, then the return to ready.
+  const samples = require('./fixtures/real-swing.json');
+  const game = serving(5), c = new PS.Controller();
+  let hit = null, hitAt = 0, start = null, forward = 0, after = 0;
+  for (const m of samples) {
+    c.onMotion(m, m.ts);
+    const pos = c.control().pos;
+    if (m.ts === 1200) start = pos.slice();
+    if (start) forward = Math.max(forward, start[2] - pos[2]);
+    // Once the swing is over the paddle is back near where it settles for that hold.
+    if (m.ts >= 2000 && m.ts <= 2300) after = Math.max(after, Math.abs(pos[2] - c.arm[2]));
+    if (!hit && m.ts % 20 === 0) { hit = playOut(game, () => c.control(), 1); hitAt = m.ts; }
+  }
+  assert.ok(hit && hit.power > 0.4, JSON.stringify(hit));
+  assert.ok(hitAt > 1150 && hitAt < 1600, `served at ${hitAt} ms; the swing runs from 1150 to 1600`);
+  assert.ok(forward > 0.25 && forward < 0.7, `the paddle went ${forward.toFixed(2)} m towards the net`);
+  assert.ok(after < 0.3, `and was ${after.toFixed(2)} m from where it settles afterwards`);
+});
+
+test('Recenter moving the paddle is not a swing', () => {
+  const game = serving(6), c = new PS.Controller();
+  let hit = null;
+  // Turning the phone over slowly brings the ball round in front of the paddle. Recenter then
+  // says the screen is somewhere else, which puts the paddle a long way off in one step.
+  for (let i = 0; i < 400 && !hit; i++) {
+    const m = { ts: i * 10, q: quat.mul(UNFIX, turned(UP, -1.2)), a: [0, 0, 0], g: [0, 0, 0], y: i < 250 ? 0 : 2.4 };
+    c.onMotion(m, i * 10);
+    hit = playOut(game, () => c.control(), 1);
+    if (i === 249) assert.ok(v3.len(v3.sub(game.ball.p, c.control().pos)) < 0.3);
+  }
+  assert.equal(hit, null);
+  assert.equal(game.phase, 'serve');
+});
+
+test('mouse play: the paddle goes where it is put and Space pushes it through the ball', () => {
+  const push = (fast) => {
+    const game = serving(5), keys = new PS.KeyInput();
+    let now = 0;
+    const step = () => { now += 1000 / 60; return keys.control(now); };
+    keys.moveTo(0.2, T.H + 0.3);
+    assert.equal(playOut(game, step, 150), null);
+    assert.deepEqual(step().pos.slice(0, 2), [0.2, T.H + 0.3]);
+    keys.swingNow(now, fast);
+    return playOut(game, step, 30);
+  };
+  const soft = push(false), hard = push(true);
+  assert.ok(soft && soft.power > 0.3, JSON.stringify(soft));
+  assert.ok(hard && hard.power > soft.power + 0.2, `${JSON.stringify(soft)} then ${JSON.stringify(hard)}`);
+});
+
+for (const level of PS.LEVEL_ORDER) {
+  test(`a whole match on ${level} follows the scoring and serving rules`, () => {
+    const r = rng(level.length * 1000 + 17);
+    const game = new PS.Game({ rng: r, level });
+    const bot = new PS.AutoPlayer(r);
+    game.startMatch();
+    let hits = 0, points = 0;
+    let before = { player: 0, ai: 0 };
+    for (let i = 0; i < 60 * 60 * 20 && game.phase !== 'over'; i++) {
+      game.update(1 / 60, bot.control(game));
+      for (const e of game.events) {
+        if (e.type === 'paddle' && e.who === 'player') hits++;
+        if (e.type === 'point') {
+          points++;
+          assert.equal(game.score.player + game.score.ai, before.player + before.ai + 1);
+          before = { player: game.score.player, ai: game.score.ai };
+        }
+        if (e.type === 'serve') {
+          const total = game.score.player + game.score.ai;
+          const deuce = game.score.player >= 10 && game.score.ai >= 10;
+          const turn = deuce ? total : Math.floor(total / 2);
+          assert.equal(e.who, turn % 2 === 0 ? 'player' : 'ai', `server at ${game.score.player}-${game.score.ai}`);
+        }
+      }
+      game.events.length = 0;
+      assert.ok(game.ball.p.every(Number.isFinite) && game.ball.v.every(Number.isFinite));
+    }
+    assert.equal(game.phase, 'over');
+    const { player, ai } = game.score;
+    assert.ok(Math.max(player, ai) >= 11 && Math.abs(player - ai) >= 2, `${player}-${ai}`);
+    assert.equal(game.winner, player > ai ? 'player' : 'ai');
+    assert.ok(hits > points / 2, `only ${hits} player hits in ${points} points`);
+  });
+}
+
+test('leaving the paddle alone loses the point', () => {
+  const game = new PS.Game({ rng: rng(3) });
+  game.startMatch();
+  game.server = 'ai';
+  game.beginServe();
+  for (let i = 0; i < 60 * 8 && game.phase !== 'point'; i++) game.update(1 / 60, null);
+  assert.equal(game.phase, 'point');
+  assert.deepEqual(game.score, { player: 0, ai: 1 });
+  assert.ok(['miss', 'double'].includes(game.lastPoint.reason), game.lastPoint.reason);
+});

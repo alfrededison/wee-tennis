@@ -1,0 +1,185 @@
+// Turns the phone's sensor stream into the paddle: the paddle on screen moves and turns the way
+// the phone does.
+//
+// Motion message from the phone:
+//   { t:'m', ts: ms, q:[x,y,z,w], g:[x,y,z], a:[x,y,z], y: heading }
+// q is Android's game rotation vector (device -> a z-up world frame with arbitrary heading),
+// g the gyroscope (rad/s, device axes), a the linear acceleration (m/s^2, device axes), and y the
+// heading the phone had when the player pressed Recenter while pointing it at the screen (absent
+// until then). The phone is the paddle: its screen is the blade face and its top edge the tip.
+//
+// A phone's sensors give its orientation exactly, and its movement only for a moment: summed
+// acceleration is the phone's real velocity for about half a second, after which sensor error
+// takes over. (Measured on a real phone: a swing of 2 m/s leaves the sum 0.5 m/s out.) So:
+//   - how the paddle is turned is the phone's orientation, as is;
+//   - quick movement (a push towards the net, a swing, a reach) is the summed acceleration, shown
+//     as it happens and then let go of over the next second;
+//   - where the paddle settles is a spot in front of the player, shifted a little the way the top
+//     of the phone points, because nothing else about where the phone is can be known for long.
+(function (root) {
+  'use strict';
+  var PS = root.PS = root.PS || {};
+  var quat = PS.quat, v3 = PS.v3, clamp = PS.clamp, T = PS.TABLE;
+  var HALF_L = T.L / 2;
+
+  // Android world (x, y, z-up) -> game world (x right, y up, z towards the player), for a phone
+  // whose "forward" is the Android +y axis.
+  var FIX = quat.fromAxisAngle([1, 0, 0], -Math.PI / 2);
+
+  var MAX_SPEED = 8;              // m/s; no hand goes faster, so more is sensor error
+  var MAX_OFFSET = 0.6;           // metres
+  var MAX_GAP = 0.1;              // seconds between samples beyond which motion was lost
+  var STALLED_MS = 150;           // no sample for this long: the paddle's speed is no longer known
+  var STALE_MS = 1500;            // ... and for this long: the phone has gone
+
+  // Heading of the phone's top edge in the Android world frame. Mirrors MainActivity.headingOf().
+  PS.headingOf = function (q) {
+    return Math.atan2(2 * (q[0] * q[1] - q[3] * q[2]), 1 - 2 * (q[0] * q[0] + q[2] * q[2]));
+  };
+
+  // Where the paddle settles for a phone whose top edge points along `tip` (unit vector, game
+  // frame). Pointing straight at the screen is PS.PADDLE_REST.
+  PS.armPosition = function (tip) {
+    var o = PS.ARM_PIVOT, k = PS.TUNING;
+    return [o[0] + k.reachX * tip[0], o[1] + k.reachY * tip[1], o[2] + k.reachZ * tip[2]];
+  };
+
+  // Keeps the paddle in the playing area and out of the table top.
+  PS.keepInReach = function (p) {
+    p[0] = clamp(p[0], -1.4, 1.4);
+    p[2] = clamp(p[2], HALF_L - 0.6, HALF_L + 1.6);
+    var overTable = Math.abs(p[0]) < T.W / 2 + 0.05 && p[2] < HALF_L + 0.05;
+    p[1] = clamp(p[1], overTable ? T.H + 0.06 : T.H - 0.35, T.H + 1.0);
+    return p;
+  };
+
+  function finite3(a) {
+    return !!a && a.length === 3 && isFinite(a[0]) && isFinite(a[1]) && isFinite(a[2]);
+  }
+
+  function Controller() {
+    this.q = quat.identity();        // paddle orientation in the game frame
+    this.calibrated = false;
+    this.omega = [0, 0, 0];          // angular velocity, game frame
+    this.speed = 0;                  // rad/s
+    this.velocity = [0, 0, 0];       // of the phone, game frame, m/s
+    this.offset = [0, 0, 0];         // how far the phone has just moved from where it settles
+    this.arm = PS.PADDLE_REST.slice();
+    this.pos = PS.PADDLE_REST.slice();
+    this.jumps = 0;                  // times the paddle was put somewhere rather than moved there
+    this.heading = null;
+    this.lastAt = -Infinity;
+    this.prevRaw = null;
+    this.prevTs = 0;
+  }
+
+  Controller.prototype.connected = function (now) { return now - this.lastAt < STALE_MS; };
+
+  Controller.prototype.onMotion = function (m, now) {
+    if (!m.q || m.q.length !== 4 || !isFinite(m.q[0] + m.q[1] + m.q[2] + m.q[3]) || !isFinite(m.ts)) return;
+    var raw = quat.normalize(m.q);
+    var toGame = FIX;
+    this.calibrated = typeof m.y === 'number' && isFinite(m.y);
+    if (this.calibrated) toGame = quat.mul(FIX, quat.fromAxisAngle([0, 0, 1], m.y));
+    var heading = this.calibrated ? m.y : null;
+    var recentred = this.prevRaw !== null && heading !== this.heading;
+    this.heading = heading;
+    this.q = quat.mul(toGame, raw);
+    var dt = this.prevRaw ? (m.ts - this.prevTs) / 1000 : 0;
+    var steady = dt > 0 && dt <= MAX_GAP && !recentred;
+
+    if (finite3(m.g)) {
+      this.omega = quat.rotate(this.q, m.g);
+    } else if (steady) {
+      // No gyroscope: differentiate the orientation instead.
+      var d = quat.mul(raw, quat.conj(this.prevRaw));
+      if (d[3] < 0) d = [-d[0], -d[1], -d[2], -d[3]];
+      var s = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      var rate = s > 1e-6 ? 2 * Math.atan2(s, d[3]) / dt / s : 0;
+      this.omega = quat.rotate(toGame, [d[0] * rate, d[1] * rate, d[2] * rate]);
+    }
+    this.speed = v3.len(this.omega);
+
+    var arm = PS.armPosition(quat.rotate(this.q, [0, 1, 0]));
+    var v = this.velocity, o = this.offset, k = PS.TUNING, i;
+    if (!steady) {
+      // The first sample, a gap in the stream or a Recenter: whatever happened meanwhile is
+      // unknown. The paddle is put where it settles, and that is counted so the game does not
+      // take the jump for a swing.
+      v[0] = v[1] = v[2] = o[0] = o[1] = o[2] = 0;
+      this.pos = PS.keepInReach(arm.slice());
+      this.jumps++;
+    } else {
+      var accel = finite3(m.a) && k.translation > 0 ? quat.rotate(this.q, m.a) : null;
+      var keepV = Math.exp(-dt / Math.max(k.velocityMemory, 0.01));
+      var keepO = Math.exp(-dt / Math.max(k.offsetMemory, 0.01));
+      for (i = 0; i < 3; i++) {
+        var swept = arm[i] - this.arm[i];            // how far turning alone moved the settling spot
+        if (accel) {
+          v[i] = clamp((v[i] + accel[i] * dt) * keepV, -MAX_SPEED, MAX_SPEED);
+          // Turning the phone about the wrist or elbow moves it too, and the accelerometer has
+          // already felt that: take that share of the sweep back out, so it is not shown twice.
+          o[i] = clamp((o[i] + v[i] * dt * k.translation - swept * k.overlap) * keepO, -MAX_OFFSET, MAX_OFFSET);
+        } else {
+          v[i] = swept / dt;                         // no accelerometer: only turning is known
+          o[i] = 0;
+        }
+      }
+      var target = PS.keepInReach(v3.add(arm, o));
+      this.pos = k.smoothing > 0 ? v3.lerp(this.pos, target, 1 - Math.exp(-dt / k.smoothing)) : target;
+    }
+    this.arm = arm;
+    this.prevRaw = raw;
+    this.prevTs = m.ts;
+    this.lastAt = now;
+  };
+
+  // What the game needs each frame: where the paddle is, how it is turned, how fast it is moving
+  // (m/s, timed by the sensor's own clock, not by when samples happened to arrive), how fast the
+  // wrist is turning it (rad/s), and a count that changes whenever it jumped instead of moving.
+  // When the stream has stalled (`now` well past the last sample) the paddle stays where it was
+  // last seen, but nothing is known of its speed any more: the swing it was in must not go on
+  // counting.
+  Controller.prototype.control = function (now) {
+    var stalled = now - this.lastAt > STALLED_MS;
+    return {
+      pos: this.pos, q: this.q, vel: stalled ? [0, 0, 0] : this.velocity,
+      spin: stalled ? 0 : this.speed, jumps: this.jumps
+    };
+  };
+
+  PS.Controller = Controller;
+
+  // Mouse stand-in for playing without a phone: the paddle follows the pointer, Space (or a
+  // click) pushes it forward through the ball, and the arrow keys angle its face.
+  var STROKE_DEPTH = 0.45, STROKE_BACK_MS = 250;
+  function KeyInput() {
+    this.z = PS.PADDLE_REST[2] + 0.35;     // where the paddle waits; a stroke goes forward from here
+    this.x = 0;
+    this.y = PS.PADDLE_REST[1];
+    this.strokeAt = -Infinity;
+    this.fast = false;
+    this.turn = 0;                 // -1 left arrow held, +1 right arrow held
+    this.tilt = 0;                 // -1 down arrow held, +1 up arrow held
+  }
+  KeyInput.prototype.moveTo = function (x, y) {
+    this.x = clamp(x, -1.3, 1.3);
+    this.y = clamp(y, T.H + 0.08, T.H + 0.9);
+  };
+  KeyInput.prototype.swingNow = function (now, fast) {
+    this.strokeAt = now; this.fast = !!fast;
+  };
+  KeyInput.prototype.control = function (now) {
+    var t = now - this.strokeAt, out = this.fast ? 150 : 300, reach = 0;
+    if (t >= 0 && t < out) reach = t / out;
+    else if (t >= out && t < out + STROKE_BACK_MS) reach = 1 - (t - out) / STROKE_BACK_MS;
+    // Left to itself the face turns a little towards the middle of the table.
+    var yaw = this.turn * 0.6 + clamp(-this.x * 0.3, -0.3, 0.3);
+    return {
+      pos: [this.x, this.y, this.z - STROKE_DEPTH * reach],
+      q: PS.poseFromAim(yaw, 0.1 + this.tilt * 0.5),
+      spin: 0
+    };
+  };
+  PS.KeyInput = KeyInput;
+})(typeof window !== 'undefined' ? window : globalThis);

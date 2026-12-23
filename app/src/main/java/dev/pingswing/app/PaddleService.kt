@@ -1,0 +1,379 @@
+package dev.pingswing.app
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Log
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import kotlin.math.atan2
+
+/**
+ * The paddle itself: serves the game page to the TV, streams the phone's motion to it, and buzzes
+ * when the paddle meets the ball. It is a foreground service so that all of this carries on with
+ * the phone's screen off; [MainActivity] is only its face.
+ */
+class PaddleService : Service() {
+
+    inner class Link : Binder() {
+        val service: PaddleService get() = this@PaddleService
+    }
+
+    class GameState(
+        val phase: String = "idle",
+        val you: Int = 0,
+        val bot: Int = 0,
+        val server: String = "player",
+        val level: String = "normal",
+        val paused: Boolean = false,
+        val winner: String? = null,
+    )
+
+    private val link = Link()
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var sensors: MotionSensors
+    private lateinit var vibrator: Vibrator
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    @Volatile private var server: GameServer? = null
+    @Volatile private var latest: MotionSensors.Sample? = null
+    /** Where the phone pointed when Recenter was pressed; the page turns the paddle by this. */
+    @Volatile private var heading: Float? = null
+
+    /** When the player last did something: left the controller screen, or hit the ball. */
+    @Volatile private var lastPlayAt = 0L
+
+    // Everything below: main thread only.
+    private var alive = false
+    private var watched = false          // the controller screen is showing
+    private var noDisplaySince = 0L      // since when no TV has been connected
+    internal lateinit var tuning: Tuning
+        private set
+    var port = 0
+        private set
+    var serverError = false
+        private set
+    var displays = 0
+        private set
+    var game = GameState()
+        private set
+    val aimed: Boolean get() = heading != null
+    val sensorsAvailable: Boolean get() = sensors.available
+
+    /** Called on the main thread whenever something the screen shows has changed. */
+    var onChange: (() -> Unit)? = null
+    /** Called when the notification's Stop is pressed while the screen is showing. */
+    var onStopRequested: (() -> Unit)? = null
+
+    // With the controller screen not showing, stop holding the phone awake once nobody is
+    // playing: no TV connected for a while, or the ball not hit for a long while (a TV page left
+    // open keeps the connection, and a phone in a pocket keeps moving, so neither says "playing").
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            if (watched || displays > 0) noDisplaySince = now
+            if (!watched && (now - noDisplaySince >= NO_DISPLAY_STOP_MS || now - lastPlayAt >= NO_PLAY_STOP_MS)) {
+                stopSelf()
+                return
+            }
+            main.postDelayed(this, IDLE_CHECK_MS)
+        }
+    }
+
+    // The screen going off stops the controller screen exactly as leaving the app does. What
+    // tells them apart: the player has left when the phone is on and unlocked and the controller
+    // screen is still not showing. Looked at shortly after the screen stops showing, and again
+    // whenever the phone is woken or unlocked.
+    private val leftCheck = Runnable {
+        val unlocked = !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (!watched && unlocked && getSystemService(PowerManager::class.java).isInteractive) stopSelf()
+    }
+    private val wokenOrUnlocked = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = checkIfLeftSoon(LEFT_CHECK_MS)
+    }
+
+    private fun checkIfLeftSoon(delayMs: Long) {
+        main.removeCallbacks(leftCheck)
+        main.postDelayed(leftCheck, delayMs)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        alive = true
+        noDisplaySince = SystemClock.elapsedRealtime()
+        lastPlayAt = noDisplaySince
+        tuning = Tuning(this)
+        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Vibrator::class.java)
+        }
+        sensors = MotionSensors(this) { sample ->
+            latest = sample
+            server?.broadcast(Protocol.motion(sample, heading), droppable = true)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
+        )
+        stayAwake()
+        startServer()
+        sensors.start()
+        main.postDelayed(idleCheck, IDLE_CHECK_MS)
+        val events = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Exported, because "unlocked" is announced by the lock screen, which is not the
+            // system proper. Both are broadcasts only the platform may send, so nobody can fake them.
+            registerReceiver(wokenOrUnlocked, events, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(wokenOrUnlocked, events)
+        }
+        // In case the screen that started this never gets as far as saying it is showing.
+        checkIfLeftSoon(FIRST_LEFT_CHECK_MS)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            // With the screen showing, stopping means closing it; it stops the service on its way out.
+            onStopRequested?.invoke() ?: stopSelf()
+            return START_NOT_STICKY
+        }
+        goForeground()
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder = link
+
+    override fun onDestroy() {
+        alive = false
+        main.removeCallbacks(idleCheck)
+        main.removeCallbacks(leftCheck)
+        unregisterReceiver(wokenOrUnlocked)
+        sensors.stop()
+        server?.stop()
+        server = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLock?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+
+    /** Tells the service whether the controller screen is showing. */
+    fun setWatched(showing: Boolean) {
+        watched = showing
+        lastPlayAt = SystemClock.elapsedRealtime()
+        if (showing) main.removeCallbacks(leftCheck) else checkIfLeftSoon(LEFT_CHECK_MS)
+    }
+
+    fun command(name: String, value: String? = null) {
+        if (displays == 0) return
+        server?.broadcast(Protocol.command(name, value))
+    }
+
+    /** Takes where the phone points now as "towards the TV". Returns the complaint if it cannot. */
+    fun recenter(): Int? {
+        val q = latest?.q ?: return R.string.toast_no_motion
+        heading = headingOf(q) ?: return R.string.toast_point_flat
+        server?.broadcast(Protocol.command("recenter"))
+        buzz(15, 120)
+        onChange?.invoke()
+        return null
+    }
+
+    internal fun tune(setting: Tuning.Setting, position: Int) {
+        tuning.set(setting, position)
+        server?.broadcast(Protocol.tune(setting.key, tuning.value(setting)))
+    }
+
+    fun resetTuning() {
+        tuning.reset()
+        sendTuning()
+    }
+
+    private fun sendTuning() {
+        val to = server ?: return
+        for (text in allTuning()) to.broadcast(text)
+    }
+
+    private fun allTuning(): List<String> = tuning.settings.map { Protocol.tune(it.key, tuning.value(it)) }
+
+    private fun goForeground() {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, PaddleService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_paddle)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(getString(R.string.notification_text))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: RuntimeException) {
+            // Without it the paddle still works while the screen is on, which beats not at all.
+            Log.w(TAG, "Could not become a foreground service; the paddle will stop with the screen off", e)
+        }
+    }
+
+    /**
+     * Keeps the processor going with the screen off, and the Wi-Fi radio out of power saving.
+     * From Android 14 the system honours the Wi-Fi part only while the screen is on, and offers
+     * nothing for a screen that is off: there the steady stream itself is what keeps the radio up.
+     */
+    private fun stayAwake() {
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pingswing:paddle")
+            .apply {
+                setReferenceCounted(false)
+                acquire(MAX_AWAKE_MS)
+            }
+        @Suppress("DEPRECATION")
+        wifiLock = applicationContext.getSystemService(WifiManager::class.java)
+            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "pingswing:paddle")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
+    private fun startServer() {
+        val listener = object : GameServer.Listener {
+            override fun onStarted(port: Int) = onServer { this@PaddleService.port = port }
+            override fun onFailed(error: IOException) = onServer {
+                serverError = true
+                this@PaddleService.port = 0
+            }
+            override fun onDisplaysChanged(count: Int) = onServer { displays = count }
+
+            // A page that has just connected knows none of the player's settings.
+            override fun welcome(): List<String> = allTuning()
+
+            override fun onBadMessage(error: RuntimeException) {
+                Log.w(TAG, "Dropped a message from the game page", error)
+            }
+
+            override fun onMessage(text: String) {
+                // The page's messages are short and flat. A long one is not the page's, and
+                // parsing deeply nested JSON from a stranger could overflow the stack.
+                if (text.length > MAX_MESSAGE_CHARS) return
+                val message = try {
+                    JSONObject(text)
+                } catch (e: JSONException) {
+                    return
+                }
+                when (message.optString("t")) {
+                    "hit" -> {
+                        lastPlayAt = SystemClock.elapsedRealtime()
+                        buzzForHit(message.optDouble("p"))
+                    }
+                    "point" -> buzzForPoint(message.optBoolean("won"))
+                    "state" -> onServer {
+                        game = GameState(
+                            phase = message.optString("phase", "idle"),
+                            you = message.optInt("you"),
+                            bot = message.optInt("bot"),
+                            server = message.optString("server", "player"),
+                            level = message.optString("level", "normal"),
+                            paused = message.optBoolean("paused"),
+                            winner = if (message.isNull("winner")) null else message.optString("winner"),
+                        )
+                    }
+                }
+            }
+        }
+        server = GameServer(PORTS, ::loadWebFile, listener).also { it.start() }
+    }
+
+    /** Applies an update from a server thread on the main thread, unless the service has stopped. */
+    private fun onServer(update: () -> Unit) {
+        main.post {
+            if (alive) {
+                update()
+                onChange?.invoke()
+            }
+        }
+    }
+
+    private fun loadWebFile(path: String): ByteArray? = try {
+        assets.open("web/$path").use { it.readBytes() }
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun buzzForHit(power: Double) {
+        // The number comes off the network: anything that is not a number counts as a medium hit.
+        val p = if (power.isNaN()) 0.5 else power.coerceIn(0.0, 1.0)
+        buzz((18 + 40 * p).toLong(), (90 + 165 * p).toInt())
+    }
+
+    private fun buzzForPoint(won: Boolean) {
+        if (!vibrator.hasVibrator()) return
+        val timings = if (won) longArrayOf(0, 40, 70, 60) else longArrayOf(0, 160)
+        vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
+    }
+
+    private fun buzz(millis: Long, amplitude: Int) {
+        if (!vibrator.hasVibrator()) return
+        val strength = if (vibrator.hasAmplitudeControl()) amplitude.coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
+        vibrator.vibrate(VibrationEffect.createOneShot(millis.coerceAtLeast(1), strength))
+    }
+
+    companion object {
+        const val ACTION_STOP = "dev.pingswing.app.STOP"
+        private const val TAG = "PingSwing"
+        private const val CHANNEL = "paddle"
+        private const val NOTIFICATION_ID = 1
+        private val PORTS = 8080..8089
+        private const val MAX_MESSAGE_CHARS = 512
+        private const val IDLE_CHECK_MS = 30_000L
+        private const val NO_DISPLAY_STOP_MS = 3 * 60_000L
+        private const val NO_PLAY_STOP_MS = 10 * 60_000L
+        private const val LEFT_CHECK_MS = 1500L
+        private const val FIRST_LEFT_CHECK_MS = 5000L
+        private const val MAX_AWAKE_MS = 3 * 60 * 60_000L
+
+        /**
+         * Compass-free heading of the phone's top edge, from its orientation quaternion
+         * [x, y, z, w]. Null when the phone points too steeply up or down to have one.
+         * controller.js (PS.headingOf) uses the same formula.
+         */
+        fun headingOf(q: FloatArray): Float? {
+            val x = 2 * (q[0] * q[1] - q[3] * q[2])
+            val y = 1 - 2 * (q[0] * q[0] + q[2] * q[2])
+            return if (x * x + y * y < 0.25f) null else atan2(x, y)
+        }
+    }
+}

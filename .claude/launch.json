@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "game-page",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tests/e2e/serve-web.js", "8090"],
+      "port": 8090
+    }
+  ]
+}

@@ -1,0 +1,264 @@
+package dev.pingswing.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import java.util.Locale
+
+/**
+ * The controller screen: Recenter, the game buttons, the score, the address for the TV, and the
+ * settings. The paddle itself lives in [PaddleService], which keeps going with the screen off.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var status: TextView
+    private lateinit var score: TextView
+    private lateinit var hint: TextView
+    private lateinit var address: TextView
+    private lateinit var pauseButton: Button
+    private lateinit var levelButton: Button
+    private lateinit var newGameButton: Button
+
+    private val main = Handler(Looper.getMainLooper())
+    private var paddle: PaddleService? = null
+    private var bound = false
+    private var lanAddress: String? = null
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            paddle = (binder as PaddleService.Link).service.also {
+                it.onChange = ::render
+                it.onStopRequested = ::finish
+                it.setWatched(true)
+            }
+            render()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            paddle = null
+            render()
+        }
+    }
+
+    // Re-read the address every couple of seconds while on screen. Nothing announces a hotspot
+    // being switched on (it is not the phone's "default network"), so asking is the reliable way.
+    private val addressPoll = object : Runnable {
+        override fun run() {
+            val found = Lan.findAddress()
+            if (found != lanAddress) {
+                lanAddress = found
+                render()
+            }
+            main.postDelayed(this, ADDRESS_POLL_MS)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        status = findViewById(R.id.status)
+        score = findViewById(R.id.score)
+        hint = findViewById(R.id.hint)
+        address = findViewById(R.id.address)
+        pauseButton = findViewById(R.id.pause)
+        levelButton = findViewById(R.id.level)
+        newGameButton = findViewById(R.id.new_game)
+
+        findViewById<Button>(R.id.recenter).setOnClickListener { recenter() }
+        findViewById<Button>(R.id.settings).setOnClickListener { showSettings() }
+        pauseButton.setOnClickListener { paddle?.command("pause") }
+        newGameButton.setOnClickListener { paddle?.command("restart") }
+        levelButton.setOnClickListener {
+            val level = paddle?.game?.level ?: return@setOnClickListener
+            paddle?.command("level", LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.size])
+        }
+
+        // Only so that the "paddle is running" notification can be seen; it runs either way.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        }
+        render()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val service = Intent(this, PaddleService::class.java)
+        startForegroundService(service)
+        bound = bindService(service, connection, Context.BIND_AUTO_CREATE)
+        addressPoll.run()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        main.removeCallbacks(addressPoll)
+        paddle?.let {
+            it.onChange = null
+            it.onStopRequested = null
+            it.setWatched(false)
+        }
+        paddle = null
+        if (bound) unbindService(connection)
+        bound = false
+        // Closed for good: the paddle goes too. Otherwise the service works out for itself
+        // whether the screen merely went off (it carries on) or the player has left (it stops).
+        if (isFinishing) stopService(Intent(this, PaddleService::class.java))
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // The volume keys are the two buttons a hand gripping the phone can find without looking.
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> if (event.repeatCount == 0) recenter()
+            KeyEvent.KEYCODE_VOLUME_DOWN -> if (event.repeatCount == 0) paddle?.command("pause")
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            super.onKeyUp(keyCode, event)
+
+    private fun recenter() {
+        val complaint = paddle?.recenter() ?: return
+        Toast.makeText(this, complaint, Toast.LENGTH_SHORT).show()
+    }
+
+    /** A slider for every setting in web/tuning.json. Changes reach the TV as the slider moves. */
+    private fun showSettings() {
+        val tuning = paddle?.tuning ?: return
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, 0, pad, pad)
+        }
+        val refresh = ArrayList<() -> Unit>()
+        for (setting in tuning.settings) {
+            val label = TextView(this).apply {
+                text = setting.label
+                setTextColor(getColor(R.color.text))
+                textSize = 16f
+            }
+            val value = TextView(this).apply {
+                setTextColor(getColor(R.color.accent))
+                textSize = 16f
+                typeface = Typeface.MONOSPACE
+            }
+            val bar = SeekBar(this).apply { max = setting.steps }
+            val show = {
+                val number = String.format(Locale.US, "%.2f", setting.valueAt(bar.progress))
+                value.text = if (bar.progress == setting.defaultStep) number else getString(R.string.settings_changed, number)
+            }
+            refresh += {
+                bar.progress = tuning.position(setting)
+                show()
+            }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                    show()
+                    if (fromUser) paddle?.tune(setting, progress)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+            })
+            val heading = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, pad, 0, pad / 4)
+                addView(label, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(value)
+            }
+            list.addView(heading)
+            list.addView(bar)
+            list.addView(TextView(this).apply {
+                text = setting.hint
+                setTextColor(getColor(R.color.muted))
+                textSize = 12f
+            })
+        }
+        refresh.forEach { it() }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.settings)
+            .setView(ScrollView(this).apply { addView(list) })
+            .setPositiveButton(R.string.settings_done, null)
+            .setNeutralButton(R.string.settings_reset, null)
+            .create()
+        dialog.show()
+        // Set here, not in the builder, so that Reset leaves the dialog open.
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            paddle?.resetTuning()
+            refresh.forEach { it() }
+        }
+    }
+
+    private fun render() {
+        val p = paddle
+        val game = p?.game ?: PaddleService.GameState()
+        val port = p?.port ?: 0
+        val serverError = p?.serverError ?: false
+        val connected = (p?.displays ?: 0) > 0
+        val aimed = p?.aimed ?: false
+        val url = lanAddress?.takeIf { port != 0 }?.let { "http://$it:$port" }
+
+        address.text = url ?: getString(if (serverError) R.string.address_failed else R.string.address_none)
+        status.setText(if (connected) R.string.status_connected else R.string.status_waiting)
+        status.setTextColor(getColor(if (connected) R.color.good else R.color.muted))
+        score.text = getString(R.string.score, game.you, game.bot)
+        hint.setText(
+            when {
+                p != null && !p.sensorsAvailable -> R.string.hint_no_sensor
+                url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
+                !connected -> R.string.hint_open_address
+                !aimed -> R.string.hint_recenter
+                game.paused -> R.string.hint_paused
+                game.phase == "over" -> if (game.winner == "player") R.string.hint_won else R.string.hint_lost
+                game.phase == "serve" && game.server == "player" -> R.string.hint_serve
+                else -> R.string.hint_play
+            }
+        )
+
+        val canPlay = connected && aimed
+        val midMatch = canPlay && game.phase != "idle" && game.phase != "over"
+        pauseButton.isEnabled = midMatch
+        pauseButton.setText(if (game.paused) R.string.resume else R.string.pause)
+        newGameButton.isEnabled = canPlay
+        levelButton.isEnabled = connected
+        levelButton.text = getString(
+            R.string.level,
+            getString(
+                when (game.level) {
+                    "easy" -> R.string.level_easy
+                    "hard" -> R.string.level_hard
+                    else -> R.string.level_normal
+                }
+            )
+        )
+    }
+
+    private companion object {
+        val LEVELS = listOf("easy", "normal", "hard")
+        const val ADDRESS_POLL_MS = 2000L
+    }
+}
