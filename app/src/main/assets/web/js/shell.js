@@ -7,6 +7,7 @@
 //                 {t:'cmd', c:'cal', v: calibration or null}   the one the phone keeps (calibrate.js)
 //                 {t:'cmd', c:'game', v: id}   open that game;  {t:'cmd', c:'menu'}   back to the menu
 //                 {t:'cmd', c:'act', v: 1 or 0}   the action button went down, or came up
+//                 {t:'cmd', c:'side', v: '-1' or '1' or '0'}   a side button went down (left, right), or came up
 //                 {t:'cmd', c:'recenter'}   the phone has been aimed anew
 //                 {t:'cmd', c:'pause'|'restart'|'level', v?} and anything else: the game's own
 //                   (games/tennis.js lists table tennis's)
@@ -17,7 +18,9 @@
 //                     cal: the calibration position being waited for (0..), or -1
 //                     test: the range test spot being waited for (0..), or -1
 //                   an arcade game: title, score and sub (texts), level, hint (how to play),
-//                     action (what the action button does, '' for none)
+//                     action (what the action button does, '' for none), sides (two
+//                     more buttons, left and right, are of use), grip (a round is on that is
+//                     played by swinging the phone: touches that come with a swing are none)
 //                 {t:'hit', p}   something was hit, caught or reached (the phone buzzes)
 //                 {t:'point', won}   a point, or a round, has ended
 //                 {t:'cal', v: calibration}   a calibration has just been made, for the phone to keep
@@ -126,6 +129,7 @@
     ws.onclose = function () {
       if (socket === ws) socket = null;
       act = false;                  // a button held as the link went is not held for ever
+      if (active && active.onCommand) active.onCommand({ t: 'cmd', c: 'side', v: '0' }, performance.now());
       setTimeout(connect, 1000);
     };
   }
@@ -183,7 +187,7 @@
   var space = false;              // Space is down
   var act = false;                // the phone's action button is down
   var pressed = null;             // a press no frame has seen yet: 'phone', 'key' or 'mouse'
-  var input = { x: 0, y: 0, px: F.W / 2, py: F.H / 2, roll: 0, fire: false, pressed: false, by: null, pointing: false };
+  var input = { x: 0, y: 0, px: F.W / 2, py: F.H / 2, roll: 0, fire: false, pressed: false, by: null, pointing: false, phone: false };
 
   function toField(e) {
     return [(e.clientX * view.css - view.ox) / view.scale, (e.clientY * view.css - view.oy) / view.scale];
@@ -225,6 +229,7 @@
     }
     input.px = (input.x + 1) / 2 * F.W;
     input.py = (1 - input.y) / 2 * F.H;
+    input.phone = phoneActive();
     input.pressed = pressed !== null;
     input.by = pressed;
     pressed = null;

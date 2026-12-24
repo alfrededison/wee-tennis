@@ -28,6 +28,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import kotlin.math.atan2
+import kotlin.math.sqrt
 
 /**
  * The paddle itself: serves the game page to the TV, streams the phone's motion to it, and buzzes
@@ -62,6 +63,10 @@ class PaddleService : Service() {
         val hint: String = "",
         /** What the action button does there ("Fire"), or empty: no button. */
         val action: String = "",
+        /** The game has a use for two more buttons, left and right. */
+        val sides: Boolean = false,
+        /** A round is on that is played by swinging or shaking the phone: see [SwingGuard]. */
+        val grip: Boolean = false,
         /** The calibration position the TV is waiting for (0 and up), or -1 when not calibrating. */
         val calStep: Int = -1,
         /** The range test spot the TV is waiting for (0 and up), or -1 when not testing. */
@@ -71,6 +76,34 @@ class PaddleService : Service() {
         val isTennis: Boolean get() = game == null || game == TENNIS
     }
 
+    /**
+     * Knows when the phone was last swung or shaken. A hand that does that with the phone in it may
+     * well touch the screen, and means no button by it.
+     */
+    internal class SwingGuard {
+        @Volatile private var swungAt = Long.MIN_VALUE
+
+        /** A motion sample, [now] in milliseconds. */
+        fun sample(gyro: FloatArray?, accel: FloatArray?, now: Long) {
+            if (size(gyro) > SWUNG_TURN || size(accel) > SWUNG_PUSH) swungAt = now
+        }
+
+        /** Whether it was swung after [time], or less than [SETTLES_MS] before it. */
+        fun swungSince(time: Long): Boolean = swungAt != Long.MIN_VALUE && swungAt > time - SETTLES_MS
+
+        private fun size(v: FloatArray?): Float = if (v == null) 0f else sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
+        private companion object {
+            // Pressing a button, and carrying the phone about with a step to the side, turned a
+            // player's phone by up to 1.8 rad/s and pushed it by 6 m/s^2. A throw in Bowling has
+            // 10 and 50 and more, a shake in Splash Run 9 m/s^2 at the least.
+            const val SWUNG_TURN = 3f
+            const val SWUNG_PUSH = 8f
+            const val SETTLES_MS = 200L
+        }
+    }
+
+    private val guard = SwingGuard()
     private val link = Link()
     private val main = Handler(Looper.getMainLooper())
     private lateinit var sensors: MotionSensors
@@ -162,6 +195,7 @@ class PaddleService : Service() {
         }
         sensors = MotionSensors(this) { sample ->
             latest = sample
+            guard.sample(sample.gyro, sample.accel, SystemClock.uptimeMillis())
             server?.broadcast(Protocol.motion(sample, heading), droppable = true)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -229,6 +263,19 @@ class PaddleService : Service() {
         if (down) lastPlayAt = SystemClock.elapsedRealtime()
         server?.broadcast(Protocol.action(down))
     }
+
+    /** A side button went down (-1: left, 1: right), or came up (0). */
+    fun side(way: Int) {
+        if (displays == 0) return
+        if (way != 0) lastPlayAt = SystemClock.elapsedRealtime()
+        server?.broadcast(Protocol.command("side", way.toString()))
+    }
+
+    /**
+     * Whether a touch that began at [downTime] (as a MotionEvent has it) is the grip of a hand that
+     * swings the phone, and not a finger on a button. Only in a game played like that.
+     */
+    fun touchIsGrip(downTime: Long): Boolean = game.grip && guard.swungSince(downTime)
 
     /** Takes where the phone points now as "towards the TV". Returns the complaint if it cannot. */
     fun recenter(): Int? {
@@ -330,7 +377,11 @@ class PaddleService : Service() {
             }
             override fun onDisplaysChanged(count: Int) = onServer {
                 displays = count
-                if (count == 0) games = emptyList()
+                if (count == 0) {
+                    // Nor is there a round any more, in which the keys and the touches are a gripping hand's.
+                    games = emptyList()
+                    game = GameState()
+                }
             }
 
             private val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
@@ -370,26 +421,10 @@ class PaddleService : Service() {
                         onServer { games = listed }
                     }
                     "state" -> onServer {
-                        val calStep = message.optInt("cal", -1)
+                        val state = readState(message)
                         // A calibration position was taken: say so in the hand that is holding it out.
-                        if (calStep > game.calStep && calStep > 0) buzz(25, 160)
-                        game = GameState(
-                            game = message.text("game").takeIf { GAME_ID.matches(it) },
-                            phase = message.optString("phase", "idle"),
-                            you = message.optInt("you"),
-                            bot = message.optInt("bot"),
-                            server = message.optString("server", "player"),
-                            level = message.text("level").takeIf { it in LEVELS } ?: "",
-                            paused = message.optBoolean("paused"),
-                            winner = if (message.isNull("winner")) null else message.optString("winner"),
-                            title = message.text("title"),
-                            score = message.text("score"),
-                            sub = message.text("sub"),
-                            hint = message.text("hint", MAX_HINT_CHARS),
-                            action = message.text("action"),
-                            calStep = calStep,
-                            testStep = message.optInt("test", -1),
-                        )
+                        if (state.calStep > game.calStep && state.calStep > 0) buzz(25, 160)
+                        game = state
                     }
                 }
             }
@@ -474,6 +509,27 @@ class PaddleService : Service() {
                 if (GAME_ID.matches(id) && id != MENU && title.isNotBlank()) GameEntry(id, title) else null
             }
         }
+
+        /** A page's `state` message: see shell.js. */
+        internal fun readState(message: JSONObject) = GameState(
+            game = message.text("game").takeIf { GAME_ID.matches(it) },
+            phase = message.optString("phase", "idle"),
+            you = message.optInt("you"),
+            bot = message.optInt("bot"),
+            server = message.optString("server", "player"),
+            level = message.text("level").takeIf { it in LEVELS } ?: "",
+            paused = message.optBoolean("paused"),
+            winner = if (message.isNull("winner")) null else message.optString("winner"),
+            title = message.text("title"),
+            score = message.text("score"),
+            sub = message.text("sub"),
+            hint = message.text("hint", MAX_HINT_CHARS),
+            action = message.text("action"),
+            sides = message.optBoolean("sides"),
+            grip = message.optBoolean("grip"),
+            calStep = message.optInt("cal", -1),
+            testStep = message.optInt("test", -1),
+        )
 
         /**
          * Compass-free heading of the phone's top edge, from its orientation quaternion

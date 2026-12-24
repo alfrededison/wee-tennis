@@ -68,4 +68,10 @@
     <string name="toast_calibrate_first">Connect the TV and tap Recenter first.</string>
     <string name="toast_no_motion">No motion data yet. Try again in a moment.</string>
     <string name="toast_point_flat">Hold the phone flat like a remote, top edge towards the TV, then tap Recenter.</string>
+
+    <!-- The two buttons of a game that has something to move left and right -->
+    <string name="side_left">Left</string>
+    <string name="side_right">Right</string>
+    <string name="side_left_sign" translatable="false">◀\uFE0E</string>
+    <string name="side_right_sign" translatable="false">▶\uFE0E</string>
 </resources>

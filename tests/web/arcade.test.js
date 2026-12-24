@@ -247,6 +247,101 @@ test('an arcade round waits for the phone, and a new level is a new round', () =
   PS.Arcade.level = 'normal';
 });
 
+test('a round that asks for it gets the phone\'s motion, sample by sample', () => {
+  const got = [];
+  const def = {
+    id: 'mover', title: 'Mover', controls: 'Move', keys: 'Mouse', grip: true, countIn: 5,
+    play() { return { score: 0, over: false, update() { if (this.end) this.over = true; }, draw() {}, motion(s, counting) { got.push([s, counting]); } }; },
+  };
+  const ctx = fakeCtx('phone');
+  Object.assign(ctx.controller, { steady: true, q: quat.fromAxisAngle([1, 0, 0], -Math.PI / 2), tip: [0, 0, -1], omega: [0, 0, 2], accel: [1, 2, 3] });
+  PS.Arcade.level = 'normal';
+  const host = new PS.Arcade(def, ctx);
+  host.onMotion({ ts: 1000 });
+  host.onMotion({ ts: 1010 });
+  assert.equal(got.length, 2);
+  assert.deepEqual([got[0][0].dt, got[0][1]], [0, true], 'nothing is known of the time before the first sample');
+  assert.ok(near(got[1][0].dt, 0.01, 1e-9) && near(got[1][0].t, 1.01, 1e-9));
+  assert.deepEqual(got[1][0].accel, [1, 2, 3]);
+  assert.deepEqual(got[1][0].omega, [0, 0, 2]);
+  assert.ok(near(got[1][0].face[1], 1, 1e-9), 'a phone lying flat looks up');
+  // A count in as long as the game asked for; a gripping hand presses nothing from its start.
+  let now = run(host, 4, 0);
+  assert.equal(host.state().phase, 'ready');
+  assert.equal(host.state().grip, true);
+  now = run(host, 1.5, now);
+  assert.equal(host.state().phase, 'play');
+  host.onMotion({ ts: 1020 });
+  assert.equal(got[2][1], false);
+  // Paused, the round hears nothing, the phone takes every touch again, and what comes after the
+  // pause does not follow on from what came before it.
+  host.onCommand({ c: 'pause' }, now);
+  host.onMotion({ ts: 1030 });
+  assert.equal(got.length, 3);
+  assert.equal(host.state().grip, false);
+  host.onCommand({ c: 'pause' }, now);
+  host.onMotion({ ts: 5000 });
+  host.onMotion({ ts: 5010 });
+  assert.deepEqual([got[3][0].dt, near(got[4][0].dt, 0.01, 1e-9)], [0, true]);
+  // Nor does a sample that follows a gap in the stream, or a Recenter.
+  ctx.controller.steady = false;
+  host.onMotion({ ts: 5020 });
+  assert.equal(got[5][0].dt, 0);
+  ctx.controller.steady = true;
+  // A phone that has to be aimed first.
+  ctx.ready = false;
+  host.onMotion({ ts: 5030 });
+  assert.equal(got.length, 6);
+  ctx.ready = true;
+  // Over, the round hears no more.
+  host.round.end = true;
+  now = run(host, 0.1, now);
+  host.onMotion({ ts: 5040 });
+  assert.equal(got.length, 6);
+  assert.equal(host.state().grip, false);
+  // A game that is pointed at the screen takes every touch.
+  const plain = new PS.Arcade(counter().def, fakeCtx('phone'));
+  run(plain, 4, 0);
+  assert.deepEqual([plain.state().grip, plain.state().sides], [false, false]);
+});
+
+test('the side buttons reach a round that wants them, and are let go of in a pause', () => {
+  const got = [];
+  const def = { id: 'sider', title: 'Sider', sides: true, play: () => ({ score: 0, over: false, update() {}, draw() {}, side(way) { got.push(way); } }) };
+  const host = new PS.Arcade(def, fakeCtx('phone'));
+  assert.equal(host.state().sides, true);
+  for (const v of ['-1', '0', '1']) host.onCommand({ c: 'side', v }, 0);
+  host.onCommand({ c: 'pause' }, 0);
+  host.onCommand({ c: 'side', v: '1' }, 0);
+  host.onCommand({ c: 'pause' }, 0);
+  for (const v of ['5', 1, undefined, 'x']) host.onCommand({ c: 'side', v }, 0);
+  assert.deepEqual(got, [-1, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+  // A game without a use for them is not troubled.
+  new PS.Arcade(counter().def, fakeCtx('phone')).onCommand({ c: 'side', v: '1' }, 0);
+});
+
+test('a made-up hand reports what a phone would', () => {
+  const { Hand, turned, ease } = require('./hand.js');
+  const flat = turned([0, 0, -1], [0, 1, 0]);
+  assert.ok(near(quat.rotate(flat, [0, 1, 0])[2], -1, 1e-9) && near(quat.rotate(flat, [0, 0, 1])[1], 1, 1e-9));
+  // A hand that goes 0.4 m towards the screen in 0.3 s, the phone upright and facing the player.
+  const hand = new Hand({ bias: [0.2, -0.1, 0.15] });
+  const still = () => ({ q: turned([0, 1, 0], [0, 0, 1]), p: [0, 0, 0] });
+  const seen = [];
+  hand.play(null, still, 1, { each: (s) => seen.push(s) });
+  assert.ok(PS.v3.len(seen[seen.length - 1].accel) < 0.05, 'the error of a phone at rest is learnt, and taken off');
+  let v = 0, fastest = 0;
+  hand.play(null, (t) => ({ q: turned([0, 1, 0], [0, 0, 1]), p: [0, 0, -0.4 * ease(t / 0.3)] }), 0.3, {
+    each: (s) => { v += s.accel[2] * s.dt; fastest = Math.min(fastest, v); assert.ok(near(s.dt, 0.01, 1e-9)); },
+  });
+  assert.ok(near(fastest, -1.875 * 0.4 / 0.3, 0.15), `the hand was going ${fastest} m/s at its fastest`);
+  assert.ok(Math.abs(v) < 0.15, 'and had stopped at the end');
+  // A phone turned about the way to the screen, 2 rad/s.
+  const spun = [];
+  hand.play(null, (t) => ({ q: quat.mul(quat.fromAxisAngle([0, 0, -1], 2 * t), flat), p: [0, 0, 0] }), 0.2, { each: (s) => spun.push(s) });
+  assert.ok(near(spun[10].omega[2], -2, 0.01) && near(spun[10].omega[0], 0, 0.01), JSON.stringify(spun[10].omega));
+});
+
 test('nobody has two games of one name, and each says how it is played', () => {
   for (const def of arcade) {
     assert.ok(def.title.length <= 20 && def.blurb && def.blurb.length <= 70, def.id);

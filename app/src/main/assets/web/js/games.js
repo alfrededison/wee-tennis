@@ -14,6 +14,12 @@
 //   controls  how to play with the phone, in one line
 //   keys      ... and with the mouse and the keyboard
 //   action    what the phone's action button does ('Fire'); left out, the phone shows no button
+//   sides     true: the phone shows two more buttons, left and right, and the round's side() is
+//             told of them
+//   grip      true: the phone is swung or shaken, not only pointed. While a round is on it takes no
+//             touch that comes with a swing, so that the hand around it presses nothing
+//   countIn   seconds a round counts in for (3 when left out): longer where the phone has to be
+//             taken up another way first
 //
 // An arcade round is played and drawn in a field of PS.FIELD.W x PS.FIELD.H units (16:9, x to the
 // right, y down, the origin top left), which the host fits to the screen. `play(env)` returns
@@ -23,6 +29,11 @@
 //     update: function (dt, input),  dt seconds on; not called while paused, counting in or over
 //     draw: function (g, now),       the whole field, every frame (now: seconds, never stops)
 //     status: function () -> text,   optional: a few words for the HUD ('Wave 3')
+//     motion: function (s, counting),  optional: every motion sample of the phone as it comes,
+//                                    about 100 a second, while the round counts in (counting:
+//                                    true) or is played; none while paused or over. s: PS.motionOf
+//     side: function (way),          optional: a side button of the phone went down (way -1: left,
+//                                    1: right) or came up (0; also when the round is paused)
 //     auto: function () -> { px, py, fire }   optional: where a player would point now; plays
 //                                    the demo (?auto) and the recorded test }
 // env:   level                       'easy' | 'normal' | 'hard'
@@ -35,6 +46,8 @@
 //        roll                        the phone twisted like a steering wheel, -1..1 (0: a mouse)
 //        fire                        the action button (or Space, or the mouse button) is down
 //        pressed                     ... and went down since the last update
+//        phone                       a phone is playing, and its motion comes to motion(). False
+//                                    with the mouse and in the demo: those have only the above
 (function (root) {
   'use strict';
   var PS = root.PS = root.PS || {};
@@ -91,6 +104,26 @@
     return clamp(Math.atan2(v3.dot(face, right), v3.dot(face, up)) / ROLL_FULL, -1, 1);
   };
 
+  // One motion sample as a round's motion() gets it, from the controller that has just taken it
+  // in. The frame is the game's: x to the player's right, y up, z from the screen to the player.
+  //   t      seconds, by the phone's clock
+  //   dt     seconds since the sample before; 0 when that is not known (the first one, after a gap
+  //          in the stream, a pause or a Recenter): nothing may be summed over it
+  //   q      how the phone is turned (its own axes -> the game's), tip: the way its top edge
+  //          points, face: the way its screen looks
+  //   omega  how fast it is turning, rad/s about the game's axes
+  //   accel  its acceleration without gravity, m/s^2, less what it reports at rest; null on a
+  //          phone that cannot tell
+  //   heading  the direction the player called "towards the screen" with the last Recenter, radians in
+  //          the phone's own world. One that has changed by an angle means that everything above is
+  //          turned about y by as much from here on
+  PS.motionOf = function (controller, t, dt) {
+    return {
+      t: t, dt: dt, q: controller.q, tip: controller.tip, face: quat.rotate(controller.q, [0, 0, 1]),
+      omega: controller.omega, accel: controller.accel, heading: controller.heading
+    };
+  };
+
   // ---- arcade games ---------------------------------------------------------------------------
 
   function nothing() {}
@@ -142,7 +175,8 @@
   Arcade.prototype._begin = function () {
     var ctx = this.ctx;
     this.round = this.def.play(PS.arcadeEnv(Arcade.level, { sound: ctx.sound, buzz: ctx.buzz }));
-    this.countdown = COUNT_IN;
+    this.countdown = this.def.countIn > 0 ? this.def.countIn : COUNT_IN;
+    this.fedAt = null;              // the phone's time of the last motion sample the round was given
     this.endedAt = 0;
     this.newBest = false;
     this.best = Number(ctx.store.get(this._bestKey())) || 0;
@@ -228,16 +262,31 @@
 
   Arcade.prototype.footer = function () {
     var mode = this.ctx.mode();
+    // Where the phone is swung, the hand around it would press the volume keys: there they are not said to do anything.
+    if (mode === 'phone' && this.def.grip) return 'RECENTER, PAUSE and GAMES are on the phone';
     if (mode === 'phone') return 'Vol+ on the phone recenters \u00b7 Vol\u2212 pauses \u00b7 Games on the phone for another game';
     if (mode === 'keys') return (this.def.keys || 'The mouse points, Space is the button') + ' \u00b7 P pauses \u00b7 1 2 3 level \u00b7 Esc for the games';
     if (mode === 'auto') return 'Demo';
     return 'No phone handy? Press Enter to play with the mouse';
   };
 
+  // The phone's motion, sample by sample, for a round that wants it.
+  Arcade.prototype.onMotion = function (m) {
+    var round = this.round, t = m.ts / 1000;
+    if (!round.motion || this.paused || round.over || !this._ready()) {
+      this.fedAt = null;
+      return;
+    }
+    var dt = this.ctx.controller.steady && this.fedAt !== null ? t - this.fedAt : 0;
+    this.fedAt = t;
+    round.motion(PS.motionOf(this.ctx.controller, t, dt > 0 ? dt : 0), this.countdown > 0);
+  };
+
   // What the phone shows: see the `state` message in shell.js.
   Arcade.prototype.state = function () {
     var round = this.round, def = this.def;
     return {
+      sides: !!def.sides, grip: !!def.grip && !round.over && !this.paused,
       phase: round.over ? 'over' : (this.countdown > 0 ? 'ready' : 'play'),
       paused: this.paused, level: Arcade.level, title: def.title,
       score: String(Math.round(Number(round.score) || 0)),
@@ -262,6 +311,10 @@
   Arcade.prototype.onCommand = function (m, now) {
     if (m.c === 'pause') {
       if (!this.round.over) this.paused = !this.paused;
+      if (this.round.side) this.round.side(0);
+    } else if (m.c === 'side') {
+      // It has come up for certain if the phone said anything else than a side.
+      if (this.round.side) this.round.side(this.paused || (m.v !== '-1' && m.v !== '1') ? 0 : Number(m.v));
     } else if (m.c === 'restart') {
       this.restart();
     } else if (m.c === 'level') {

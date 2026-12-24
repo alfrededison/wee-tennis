@@ -51,6 +51,14 @@ class MainActivity : Activity() {
     private lateinit var rangeButton: Button
     private lateinit var gamesButton: Button
     private lateinit var actionButton: Button
+    private lateinit var sideButtons: View
+    /** The side button that is held: -1 the left one, 1 the right one, 0 neither. */
+    private var side = 0
+    /** The touch under way is a gripping hand's, and goes nowhere: see [dispatchTouchEvent]. */
+    private var gripping = false
+    /** The finger that presses something beside that hand (its pointer id, or [NO_FINGER]), and since when. */
+    private var finger = NO_FINGER
+    private var fingerDownAt = 0L
 
     private val main = Handler(Looper.getMainLooper())
     private var paddle: PaddleService? = null
@@ -116,6 +124,9 @@ class MainActivity : Activity() {
             }
             false
         }
+        sideButtons = findViewById(R.id.sides)
+        onSide(findViewById(R.id.side_left), -1)
+        onSide(findViewById(R.id.side_right), 1)
         pauseButton.setOnClickListener { paddle?.command("pause") }
         newGameButton.setOnClickListener { paddle?.command("restart") }
         levelButton.setOnClickListener {
@@ -168,6 +179,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         main.removeCallbacks(addressPoll)
+        pushSide(0)
         paddle?.let {
             it.onChange = null
             it.onStopRequested = null
@@ -184,8 +196,11 @@ class MainActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         // The volume keys are the two buttons a hand gripping the phone can find without looking.
         when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> if (event.repeatCount == 0) recenter()
-            KeyEvent.KEYCODE_VOLUME_DOWN -> if (event.repeatCount == 0) paddle?.command("pause")
+            // In a round played by swinging the phone they are under the very fingers that grip it. A
+            // Recenter with the arm drawn back would take the wall behind the player for the screen:
+            // there it is the button on the screen that recenters, and a pause is not for a swing.
+            KeyEvent.KEYCODE_VOLUME_UP -> if (event.repeatCount == 0 && paddle?.game?.grip != true) recenter()
+            KeyEvent.KEYCODE_VOLUME_DOWN -> if (event.repeatCount == 0 && !isGrip(event.eventTime)) paddle?.command("pause")
             else -> return super.onKeyDown(keyCode, event)
         }
         return true
@@ -194,6 +209,82 @@ class MainActivity : Activity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
         keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             super.onKeyUp(keyCode, event)
+
+    /** The buttons work as ever, but not for a hand that swings or shakes the phone it is around. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            gripping = false
+            finger = NO_FINGER
+        }
+        if (!gripping) {
+            if (!isGrip(event.downTime)) return super.dispatchTouchEvent(event)
+            gripping = true
+            if (event.actionMasked != MotionEvent.ACTION_DOWN) {
+                // It rested on something before the swing began: that is let go of, and not pressed.
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+            }
+            // It may be a finger's press that shows it: that one is seen to below.
+            if (event.actionMasked != MotionEvent.ACTION_POINTER_DOWN) return true
+        }
+        // The hand may stay on the glass from one throw to the next. To the system a finger that
+        // presses a button meanwhile belongs to that same long touch, so it is passed on alone.
+        val at = event.actionIndex
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (finger == NO_FINGER && !isGrip(event.eventTime)) {
+                finger = event.getPointerId(at)
+                fingerDownAt = event.eventTime
+                // More of the hand on the bare screen is no finger: the next one may be.
+                if (!passOn(event, at, MotionEvent.ACTION_DOWN)) finger = NO_FINGER
+            }
+            MotionEvent.ACTION_MOVE -> if (finger != NO_FINGER) {
+                if (isGrip(fingerDownAt)) letGo(event) else passOn(event, event.findPointerIndex(finger), MotionEvent.ACTION_MOVE)
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> if (event.getPointerId(at) == finger) {
+                if (isGrip(fingerDownAt)) {
+                    letGo(event)
+                } else {
+                    passOn(event, at, MotionEvent.ACTION_UP)
+                    finger = NO_FINGER
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> if (finger != NO_FINGER) letGo(event)
+        }
+        return true
+    }
+
+    private fun isGrip(since: Long) = paddle?.touchIsGrip(since) == true
+
+    /** Calls the finger's press off. */
+    private fun letGo(event: MotionEvent) {
+        passOn(event, event.findPointerIndex(finger), MotionEvent.ACTION_CANCEL)
+        finger = NO_FINGER
+    }
+
+    /** Passes on what the pointer at index [at] does as the touch of a single finger. Returns whether anything took it. */
+    private fun passOn(event: MotionEvent, at: Int, action: Int): Boolean {
+        if (at < 0) return false
+        val alone = MotionEvent.obtain(fingerDownAt, event.eventTime, action, event.getX(at), event.getY(at), event.metaState)
+        return super.dispatchTouchEvent(alone).also { alone.recycle() }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")     // what it does is in the holding, not in a click
+    private fun onSide(button: View, way: Int) = button.setOnTouchListener { _, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> pushSide(way)
+            // With both held the last one pressed counts, and letting go of the other changes nothing.
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (side == way) pushSide(0)
+        }
+        false
+    }
+
+    private fun pushSide(way: Int) {
+        if (way == side) return
+        side = way
+        paddle?.side(way)
+    }
 
     private fun recenter() {
         val complaint = paddle?.recenter() ?: return
@@ -378,6 +469,8 @@ class MainActivity : Activity() {
         val action = game.action.takeIf { connected && it.isNotEmpty() }
         actionButton.visibility = if (action == null) View.GONE else View.VISIBLE
         actionButton.text = action?.uppercase(Locale.US)
+        sideButtons.visibility = if (connected && game.sides) View.VISIBLE else View.GONE
+        if (sideButtons.visibility != View.VISIBLE) pushSide(0)
         // Calibrating and the range test are table tennis's.
         calibrateButton.isEnabled = !connected || tennis
         calibrateButton.setText(
@@ -399,5 +492,6 @@ class MainActivity : Activity() {
 
     private companion object {
         const val ADDRESS_POLL_MS = 2000L
+        const val NO_FINGER = -1
     }
 }

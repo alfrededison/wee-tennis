@@ -15,7 +15,8 @@ internal object Protocol {
 
     /**
      * A button press: pause, restart, recenter, calibrate, range, menu, level with the level's key
-     * as [value], or game with the game's id. [value] goes out as it is: it must need no escaping.
+     * as [value], side with -1, 1 or 0, or game with the game's id. [value] goes out as it is: it
+     * must need no escaping.
      */
     fun command(name: String, value: String? = null): String =
         if (value == null) "{\"t\":\"cmd\",\"c\":\"$name\"}" else "{\"t\":\"cmd\",\"c\":\"$name\",\"v\":\"$value\"}"
