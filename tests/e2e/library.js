@@ -1,6 +1,7 @@
 // Takes the game library's menu through its paces in Chrome with a made-up phone, and records it.
 //   NODE_PATH=<dir containing playwright> node tests/e2e/library.js <output.webm>
-// Passes when an address that names no game opened the menu, the page told the phone its games, the phone's pointer chose the card it was turned
+// Passes when an address that names no game opened the menu, the page told the phone its games,
+// the first Enter with the phone playing (a TV remote's OK) turned the sound on and did nothing else, the phone's pointer chose the card it was turned
 // towards and its action button opened that game, the phone's Games list opened another and led
 // back to the menu, the level chosen in one game was still the level on coming back to it, the
 // arrow keys with Enter, then Escape, did the same from the keyboard, and a game that cannot start
@@ -50,6 +51,15 @@ const SIZE = { width: 1280, height: 720 };
     // The phone, held flat and pointing at the screen, then turned towards the last card.
     const hand = new Hand(phone, { yaw: 0, pitch: 0, hand: [0, 0, 0] });
     await hand.hold(700);
+    // The page has had no press yet, so it asks for one; with the phone playing, that press is
+    // for the sound alone and opens nothing.
+    const hidden = () => page.evaluate(() => document.getElementById('sound').hidden);
+    if (!(await hidden())) {
+      await page.keyboard.press('Enter');
+      await hand.hold(500);
+      if (await current() !== null) throw new Error('the press that turns the sound on opened ' + await current());
+      if (!(await hidden())) throw new Error('a key press did not turn the sound on');
+    }
     const target = games.length - 1;
     const turn = await page.evaluate((i) => {
       const b = PS.menuLayout(PS.GAME_LIST.length)[i];

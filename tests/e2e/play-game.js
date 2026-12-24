@@ -2,9 +2,9 @@
 // goes where the game's own idea of a player (its auto()) points, or wanders if it has none.
 //   NODE_PATH=<dir containing playwright> node tests/e2e/play-game.js <game id> <output.webm> [seconds] [dir for two screenshots]
 // With ONLY=1 in the environment the page has no other arcade game in it.
-// Passes when the game opened from its card in the menu, counted in and scored, stood still while
-// paused (P), started again after a round ended, and Escape led back to the menu, with no errors
-// on the page.
+// Passes when the game opened from its card in the menu, counted in and scored, made sounds (the
+// click on its card is the press that lets the page play them), stood still while paused (P),
+// started again after a round ended, and Escape led back to the menu, with no errors on the page.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -29,10 +29,21 @@ const SIZE = { width: 1280, height: 720 };
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  let failure = null, best = 0, rounds = 0;
+  let failure = null, best = 0, rounds = 0, sounds = 0;
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForTimeout(800);
+    // Count the sounds that really go out: those asked for while the page is allowed to play them.
+    await page.evaluate(() => {
+      window.__sounds = 0;
+      for (const name of ['_tone', 'noise']) {
+        const was = PS.Sound.prototype[name];
+        PS.Sound.prototype[name] = function (...args) {
+          if (this.ready()) window.__sounds++;
+          return was.apply(this, args);
+        };
+      }
+    });
     // A point of the field, in the page's own pixels.
     const onPage = (px, py) => page.evaluate(([x, y]) => {
       const v = window.pingSwing.view;
@@ -90,6 +101,8 @@ const SIZE = { width: 1280, height: 720 };
     }
     if (firing) await page.keyboard.up('Space');
     if (best <= 0) throw new Error(`no point was scored in ${seconds} s`);
+    sounds = await page.evaluate(() => window.__sounds);
+    if (!sounds) throw new Error(`not a sound was made in ${seconds} s of play`);
 
     // P holds everything where it is, and P again lets it go on.
     let s = await look();
@@ -128,5 +141,5 @@ const SIZE = { width: 1280, height: 720 };
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.copyFileSync(recorded, out);
   fs.rmSync(videoDir, { recursive: true, force: true });
-  console.log(`PASSED: ${id} opened from the menu, scored ${best}${rounds ? ` over ${rounds + 1} rounds` : ''}, paused, resumed and closed, video ${out}`);
+  console.log(`PASSED: ${id} opened from the menu, scored ${best}${rounds ? ` over ${rounds + 1} rounds` : ''}, made ${sounds} sounds, paused, resumed and closed, video ${out}`);
 })().catch((e) => { console.error(e); process.exit(1); });
