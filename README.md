@@ -9,6 +9,7 @@ Android phone is the paddle, the pointer and the button.
 | Gift Catch | Slide the sack under falling presents; let the coal drop past |
 | Road Racer | Twist the phone to steer through traffic; hold Boost to burn nitro |
 | Saucer Attack | Point to fly the ship, hold Fire to shoot down swooping saucers |
+| Balloon Pop | Aim the crosshair, pop rising balloons with darts, spare birds and spiky ones |
 
 ## How it works
 
