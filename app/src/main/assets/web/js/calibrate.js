@@ -11,7 +11,7 @@
 //   - how far the hand travelled to get there, from the acceleration summed between two moments
 //     of standing still. That sets how far a quick move of the hand carries the paddle.
 //
-// What the phone keeps and sends back to every display (see main.js):
+// What the phone keeps and sends back to every display (see shell.js):
 //   { c: [x, y, z], f: [...], u: [...], l: [...], r: [...], g: [x, y, z] }
 // c, f, u, l, r are unit vectors, the way the top of the phone pointed (game frame, so relative to
 // the Recenter heading) at each position; one that could not be told from c is left out. g is

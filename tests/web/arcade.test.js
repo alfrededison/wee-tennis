@@ -87,6 +87,8 @@ test('a game needs a plain id, a title and something to run', () => {
   assert.throws(() => PS.registerGame({ id: 'test-registered', title: 'T', play() {} }), /twice/);
   PS.GAME_LIST.pop();
   delete PS.GAMES['test-registered'];
+  // The address's #hash is looked up as it comes: no word of the language's own may name a game.
+  for (const word of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) assert.equal(PS.GAMES[word], undefined);
 });
 
 test('a phone pointing at the screen points at its middle, and turning it moves the pointer', () => {

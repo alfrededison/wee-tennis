@@ -46,11 +46,12 @@
   };
 
   function create(ctx) {
-    var params = ctx.params, send = ctx.send;
+    var send = ctx.send;
     var setText = ctx.hud.setText, setFlag = ctx.hud.setFlag;
     var toggleClass = ctx.hud.toggleClass, setHidden = ctx.hud.setHidden;
 
-    var game = new PS.Game({ level: PS.LEVELS[params.level] ? params.level : 'normal' });
+    // The level is the one the player last chose, in this game or another (PS.Arcade.level).
+    var game = new PS.Game({ level: PS.LEVELS[PS.Arcade.level] ? PS.Arcade.level : 'normal' });
     var controller = ctx.controller;
     var keys = new PS.KeyInput();
     var auto = new PS.AutoPlayer();
@@ -67,6 +68,11 @@
     var notice = null, noticeUntil = 0;   // [title, sub] shown over the game for a moment
     var powerAt = -Infinity;
     var restartAt = 0;
+
+    function setLevel(key) {
+      game.setLevel(key);
+      PS.Arcade.level = game.levelKey;
+    }
 
     function showNotice(title, sub, ms) {
       notice = [title, sub];
@@ -141,7 +147,7 @@
 
     function onCommand(m) {
       if (m.c === 'level') {
-        game.setLevel(m.v);
+        setLevel(m.v);
       } else if (m.c === 'pause') {
         if (!calibrator && !rangeTest && game.phase !== 'idle' && game.phase !== 'over') {
           // Resume tapped while the match waits for the hand after a calibration: no more waiting.
@@ -207,7 +213,7 @@
       } else if (e.key === 'p' || e.key === 'P') {
         if (!phoneActive() && game.phase !== 'idle' && game.phase !== 'over') game.paused = !game.paused;
       } else if (e.key === '1' || e.key === '2' || e.key === '3') {
-        if (!phoneActive()) game.setLevel(PS.LEVEL_ORDER[Number(e.key) - 1]);
+        if (!phoneActive()) setLevel(PS.LEVEL_ORDER[Number(e.key) - 1]);
       }
     }
 

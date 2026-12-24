@@ -1,8 +1,10 @@
 // Takes the game library's menu through its paces in Chrome with a made-up phone, and records it.
 //   NODE_PATH=<dir containing playwright> node tests/e2e/library.js <output.webm>
-// Passes when the page told the phone its games, the phone's pointer chose the card it was turned
+// Passes when an address that names no game opened the menu, the page told the phone its games, the phone's pointer chose the card it was turned
 // towards and its action button opened that game, the phone's Games list opened another and led
-// back to the menu, and the arrow keys with Enter, then Escape, did the same from the keyboard.
+// back to the menu, the level chosen in one game was still the level on coming back to it, the
+// arrow keys with Enter, then Escape, did the same from the keyboard, and a game that cannot start
+// left the menu standing.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,7 +29,7 @@ const SIZE = { width: 1280, height: 720 };
 
   let failure = null, games = [];
   try {
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/#constructor`);
     for (let i = 0; i < 50 && !phone.socket; i++) await page.waitForTimeout(100);
     if (!phone.socket) throw new Error('the page did not connect to the phone');
     const current = () => page.evaluate(() => window.pingSwing.current());
@@ -68,10 +70,19 @@ const SIZE = { width: 1280, height: 720 };
     phone.send({ t: 'cmd', c: 'game', v: games[0].id });
     await hand.hold(1200);
     if (await current() !== games[0].id) throw new Error('the Games list did not open ' + games[0].id);
+    phone.send({ t: 'cmd', c: 'level', v: 'hard' });
     phone.send({ t: 'cmd', c: 'game', v: 'no-such-game' });
     phone.send({ t: 'cmd', c: 'menu' });
     await hand.hold(800);
     if (await current() !== null) throw new Error('the phone could not get back to the menu');
+    // The level is the player's: it is still theirs when the game is opened again.
+    phone.send({ t: 'cmd', c: 'game', v: games[0].id });
+    await hand.hold(800);
+    if (lastState().game !== games[0].id || lastState().level !== 'hard') {
+      throw new Error('the level was forgotten: ' + JSON.stringify(lastState()));
+    }
+    phone.send({ t: 'cmd', c: 'menu' });
+    await hand.hold(500);
 
     // No phone now (its motion stops): the keyboard picks.
     await page.waitForTimeout(1800);
@@ -87,6 +98,21 @@ const SIZE = { width: 1280, height: 720 };
     await page.waitForTimeout(600);
     if (await current() !== null) throw new Error('Escape did not lead back to the menu');
     if (errors.length) throw new Error('page errors: ' + errors.join('; '));
+
+    // A game that breaks as it starts: its error is reported, and the menu is what is on.
+    await page.evaluate(() => {
+      PS.registerGame({ id: 'broken', title: 'Broken', play() { throw new Error('broken on purpose'); } });
+      window.pingSwing.show('broken');
+    });
+    await page.waitForTimeout(600);
+    const after = await page.evaluate(() => ({
+      current: window.pingSwing.current(), menu: window.pingSwing.active() instanceof PS.Menu,
+      hud: document.getElementById('arcade').hidden, footer: document.getElementById('footer').textContent,
+    }));
+    if (after.current !== null || !after.menu || !after.hud || !/Broken could not start/.test(after.footer)) {
+      throw new Error('a game that cannot start was not recovered from: ' + JSON.stringify(after));
+    }
+    if (errors.length !== 1 || !/broken on purpose/.test(errors[0])) throw new Error('page errors: ' + errors.join('; '));
   } catch (e) {
     failure = e;
   }

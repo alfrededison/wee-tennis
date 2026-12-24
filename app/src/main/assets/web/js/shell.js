@@ -60,6 +60,9 @@
     if (pair[1] !== undefined && pair[1] !== '' && PS.tune(pair[0], Number(pair[1]))) tunedHere[pair[0]] = true;
   });
 
+  // ?level=hard: the level every game starts at, until the player picks another.
+  if (PS.ARCADE_LEVELS.indexOf(params.level) >= 0) PS.Arcade.level = params.level;
+
   var canvas = $('scene'), g = canvas.getContext('2d');
   var controller = new PS.Controller();
   var sound = new PS.Sound();
@@ -402,7 +405,18 @@
     current = def ? def.id : null;
     resize();                     // a clean canvas, whatever the last game left it as
     pressed = null;
-    active = !def ? new PS.Menu(ctx) : (def.create ? def.create(ctx) : new PS.Arcade(def, ctx));
+    if (def) {
+      try {
+        active = def.create ? def.create(ctx) : new PS.Arcade(def, ctx);
+      } catch (e) {
+        // A game that cannot even start: the menu instead, with nothing of the game's left over it.
+        setTimeout(function () { throw e; }, 0);
+        current = null;
+        ['arcade', 'scoreboard', 'power'].forEach(function (el) { setFlag(el, 'hidden', true, setHidden); });
+        say(def.title + ' could not start', 5000);
+      }
+    }
+    if (!active) active = new PS.Menu(ctx);
     try {
       history.replaceState(null, '', location.pathname + location.search + (current ? '#' + current : ''));
     } catch (e) { /* the address stays as it was */ }

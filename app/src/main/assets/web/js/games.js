@@ -41,7 +41,7 @@
   var clamp = PS.clamp, v3 = PS.v3, quat = PS.quat;
 
   PS.FIELD = { W: 1600, H: 900 };
-  PS.GAMES = {};                  // by id
+  PS.GAMES = Object.create(null);   // by id; nothing else in it, so an odd #address names no game
   PS.GAME_LIST = [];              // in the order their cards are shown
   PS.ARCADE_LEVELS = ['easy', 'normal', 'hard'];
   var LEVEL_LABEL = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
@@ -133,7 +133,8 @@
     this._begin();
   }
 
-  // The level is the player's, not one game's: it goes with them from game to game.
+  // The level is the player's, not one game's: it goes with them from game to game, table tennis
+  // included (?level= in the address sets it to begin with).
   Arcade.level = 'normal';
 
   Arcade.prototype._bestKey = function () { return 'best.' + this.def.id + '.' + Arcade.level; };

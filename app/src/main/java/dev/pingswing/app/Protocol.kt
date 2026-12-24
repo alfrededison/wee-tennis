@@ -1,6 +1,6 @@
 package dev.pingswing.app
 
-/** The JSON the phone sends to the game page. The page's side is documented in web/js/main.js. */
+/** The JSON the phone sends to the game page. The page's side is documented in web/js/shell.js. */
 internal object Protocol {
 
     /** One motion sample; `y` (the Recenter heading) is left out until the player has aimed. */
