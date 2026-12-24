@@ -23,6 +23,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -39,19 +40,36 @@ class PaddleService : Service() {
         val service: PaddleService get() = this@PaddleService
     }
 
+    /** One of the games the TV has to offer. */
+    class GameEntry(val id: String, val title: String)
+
+    /** What the TV says of the game that is on. The texts are the page's own, cut to a sane length. */
     class GameState(
+        /** The id of the game that is on, "menu" for the list of them, or null before the TV has said. */
+        val game: String? = null,
         val phase: String = "idle",
         val you: Int = 0,
         val bot: Int = 0,
         val server: String = "player",
-        val level: String = "normal",
+        /** "easy", "normal" or "hard"; empty where there are no levels. */
+        val level: String = "",
         val paused: Boolean = false,
         val winner: String? = null,
+        /** An arcade game: its name, its score and a line to go under it, and how it is played. */
+        val title: String = "",
+        val score: String = "",
+        val sub: String = "",
+        val hint: String = "",
+        /** What the action button does there ("Fire"), or empty: no button. */
+        val action: String = "",
         /** The calibration position the TV is waiting for (0 and up), or -1 when not calibrating. */
         val calStep: Int = -1,
         /** The range test spot the TV is waiting for (0 and up), or -1 when not testing. */
         val testStep: Int = -1,
-    )
+    ) {
+        /** Table tennis, or a page from before there were other games. */
+        val isTennis: Boolean get() = game == null || game == TENNIS
+    }
 
     private val link = Link()
     private val main = Handler(Looper.getMainLooper())
@@ -85,6 +103,9 @@ class PaddleService : Service() {
     var displays = 0
         private set
     var game = GameState()
+        private set
+    /** The games of the TV that is connected, as it listed them. */
+    var games: List<GameEntry> = emptyList()
         private set
     val aimed: Boolean get() = heading != null
     val sensorsAvailable: Boolean get() = sensors.available
@@ -202,6 +223,13 @@ class PaddleService : Service() {
         server?.broadcast(Protocol.command(name, value))
     }
 
+    /** The action button: what it does is the game's (fire, pick the game pointed at). */
+    fun action(down: Boolean) {
+        if (displays == 0) return
+        if (down) lastPlayAt = SystemClock.elapsedRealtime()
+        server?.broadcast(Protocol.action(down))
+    }
+
     /** Takes where the phone points now as "towards the TV". Returns the complaint if it cannot. */
     fun recenter(): Int? {
         val q = latest?.q ?: return R.string.toast_no_motion
@@ -300,7 +328,10 @@ class PaddleService : Service() {
                 serverError = true
                 this@PaddleService.port = 0
             }
-            override fun onDisplaysChanged(count: Int) = onServer { displays = count }
+            override fun onDisplaysChanged(count: Int) = onServer {
+                displays = count
+                if (count == 0) games = emptyList()
+            }
 
             private val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
 
@@ -314,8 +345,8 @@ class PaddleService : Service() {
             }
 
             override fun onMessage(text: String) {
-                // The page's messages are short and flat. A long one is not the page's, and
-                // parsing deeply nested JSON from a stranger could overflow the stack.
+                // The page's messages are short and all but flat. A long one is not the page's,
+                // and parsing deeply nested JSON from a stranger could overflow the stack.
                 if (text.length > MAX_MESSAGE_CHARS) return
                 val message = try {
                     JSONObject(text)
@@ -334,18 +365,28 @@ class PaddleService : Service() {
                         buzzTwice()         // the last position was taken, and that is all of them
                         onServer { keepCalibration(made) }
                     }
+                    "games" -> {
+                        val listed = readGames(message.optJSONArray("v"))
+                        onServer { games = listed }
+                    }
                     "state" -> onServer {
                         val calStep = message.optInt("cal", -1)
                         // A calibration position was taken: say so in the hand that is holding it out.
                         if (calStep > game.calStep && calStep > 0) buzz(25, 160)
                         game = GameState(
+                            game = message.text("game").takeIf { GAME_ID.matches(it) },
                             phase = message.optString("phase", "idle"),
                             you = message.optInt("you"),
                             bot = message.optInt("bot"),
                             server = message.optString("server", "player"),
-                            level = message.optString("level", "normal"),
+                            level = message.text("level").takeIf { it in LEVELS } ?: "",
                             paused = message.optBoolean("paused"),
                             winner = if (message.isNull("winner")) null else message.optString("winner"),
+                            title = message.text("title"),
+                            score = message.text("score"),
+                            sub = message.text("sub"),
+                            hint = message.text("hint", MAX_HINT_CHARS),
+                            action = message.text("action"),
                             calStep = calStep,
                             testStep = message.optInt("test", -1),
                         )
@@ -404,13 +445,35 @@ class PaddleService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val CALIBRATION_KEY = "v"
         private val PORTS = 8080..8089
-        private const val MAX_MESSAGE_CHARS = 512
+        const val TENNIS = "tennis"
+        const val MENU = "menu"
+        val LEVELS = listOf("easy", "normal", "hard")
+        private const val MAX_MESSAGE_CHARS = 2048
+        private const val MAX_GAMES = 24
+        private const val MAX_TEXT_CHARS = 40
+        private const val MAX_HINT_CHARS = 160
+        private val GAME_ID = Regex("[a-z][a-z0-9-]{0,23}")
         private const val IDLE_CHECK_MS = 30_000L
         private const val NO_DISPLAY_STOP_MS = 3 * 60_000L
         private const val NO_PLAY_STOP_MS = 10 * 60_000L
         private const val LEFT_CHECK_MS = 1500L
         private const val FIRST_LEFT_CHECK_MS = 5000L
         private const val MAX_AWAKE_MS = 3 * 60 * 60_000L
+
+        /** A text of the page's, or "" if it has none: shown on the phone, so never a long one. */
+        private fun JSONObject.text(name: String, max: Int = MAX_TEXT_CHARS): String =
+            if (isNull(name)) "" else optString(name).take(max)
+
+        /** The page's list of its games. Their ids go back to it in commands: only plain ones are kept. */
+        internal fun readGames(list: JSONArray?): List<GameEntry> {
+            if (list == null) return emptyList()
+            return (0 until minOf(list.length(), MAX_GAMES)).mapNotNull { i ->
+                val entry = list.optJSONObject(i) ?: return@mapNotNull null
+                val id = entry.text("id")
+                val title = entry.text("title")
+                if (GAME_ID.matches(id) && id != MENU && title.isNotBlank()) GameEntry(id, title) else null
+            }
+        }
 
         /**
          * Compass-free heading of the phone's top edge, from its orientation quaternion

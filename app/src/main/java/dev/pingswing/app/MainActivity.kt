@@ -21,6 +21,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.Button
@@ -32,8 +34,9 @@ import android.widget.Toast
 import java.util.Locale
 
 /**
- * The controller screen: Recenter, the game buttons, the score, the address for the TV, Calibrate,
- * Test range and the settings. The paddle itself lives in [PaddleService], which keeps going with the screen off.
+ * The controller screen: Recenter, the action button of the game that is on, the list of games,
+ * the game buttons, the score, the address for the TV, Calibrate, Test range and the settings.
+ * The paddle itself lives in [PaddleService], which keeps going with the screen off.
  */
 class MainActivity : Activity() {
 
@@ -46,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var newGameButton: Button
     private lateinit var calibrateButton: Button
     private lateinit var rangeButton: Button
+    private lateinit var gamesButton: Button
+    private lateinit var actionButton: Button
 
     private val main = Handler(Looper.getMainLooper())
     private var paddle: PaddleService? = null
@@ -100,11 +105,23 @@ class MainActivity : Activity() {
         calibrateButton.setOnClickListener { calibrate() }
         rangeButton = findViewById(R.id.range_test)
         rangeButton.setOnClickListener { testRange() }
+        gamesButton = findViewById(R.id.games)
+        gamesButton.setOnClickListener { showGames() }
+        actionButton = findViewById(R.id.action)
+        // Down and up both matter: a game may fire for as long as the button is held.
+        actionButton.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> paddle?.action(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> paddle?.action(false)
+            }
+            false
+        }
         pauseButton.setOnClickListener { paddle?.command("pause") }
         newGameButton.setOnClickListener { paddle?.command("restart") }
         levelButton.setOnClickListener {
             val level = paddle?.game?.level ?: return@setOnClickListener
-            paddle?.command("level", LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.size])
+            val levels = PaddleService.LEVELS
+            paddle?.command("level", levels[(levels.indexOf(level) + 1) % levels.size])
         }
 
         // Only so that the "paddle is running" notification can be seen; it runs either way.
@@ -181,6 +198,23 @@ class MainActivity : Activity() {
     private fun recenter() {
         val complaint = paddle?.recenter() ?: return
         Toast.makeText(this, complaint, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The TV's games to pick from, and the way back to its list of them. */
+    private fun showGames() {
+        val games = paddle?.games.orEmpty()
+        if (games.isEmpty()) {
+            Toast.makeText(this, R.string.hint_open_address, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = (games.map { it.title } + getString(R.string.games_all)).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.games)
+            .setItems(names) { _, which ->
+                if (which < games.size) paddle?.command("game", games[which].id) else paddle?.command("menu")
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /**
@@ -294,28 +328,58 @@ class MainActivity : Activity() {
         address.text = url ?: getString(if (serverError) R.string.address_failed else R.string.address_none)
         status.setText(if (connected) R.string.status_connected else R.string.status_waiting)
         status.setTextColor(getColor(if (connected) R.color.good else R.color.muted))
-        score.text = getString(R.string.score, game.you, game.bot)
-        hint.setText(
-            when {
-                p != null && !p.sensorsAvailable -> R.string.hint_no_sensor
-                url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
-                !connected -> R.string.hint_open_address
-                !aimed -> R.string.hint_recenter
-                game.calStep >= 0 -> R.string.hint_calibrating
-                game.testStep >= 0 -> R.string.hint_range_test
-                game.paused -> R.string.hint_paused
-                game.phase == "over" -> if (game.winner == "player") R.string.hint_won else R.string.hint_lost
-                game.phase == "serve" && game.server == "player" -> R.string.hint_serve
-                else -> R.string.hint_play
-            }
-        )
+        val tennis = game.isTennis
+        val menu = game.game == PaddleService.MENU
+        score.text = when {
+            tennis -> getString(R.string.score, game.you, game.bot)
+            menu -> getString(R.string.score_menu)
+            game.sub.isEmpty() -> game.score
+            else -> getString(R.string.score_arcade, game.score, game.sub)
+        }
+        // What the TV is waiting for comes first; then what the game that is on has to say.
+        val waitingFor = when {
+            p != null && !p.sensorsAvailable -> R.string.hint_no_sensor
+            url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
+            !connected -> R.string.hint_open_address
+            !aimed && !menu -> R.string.hint_recenter
+            else -> null
+        }
+        when {
+            waitingFor != null -> hint.setText(waitingFor)
+            menu -> hint.setText(if (aimed) R.string.hint_menu else R.string.hint_menu_unaimed)
+            tennis -> hint.setText(
+                when {
+                    game.calStep >= 0 -> R.string.hint_calibrating
+                    game.testStep >= 0 -> R.string.hint_range_test
+                    game.paused -> R.string.hint_paused
+                    game.phase == "over" -> if (game.winner == "player") R.string.hint_won else R.string.hint_lost
+                    game.phase == "serve" && game.server == "player" -> R.string.hint_serve
+                    else -> R.string.hint_play
+                }
+            )
+            game.paused -> hint.setText(R.string.hint_paused)
+            game.phase == "over" -> hint.setText(R.string.hint_over)
+            else -> hint.text = game.hint
+        }
 
         val canPlay = connected && aimed
-        val midMatch = canPlay && game.phase != "idle" && game.phase != "over"
+        val midMatch = canPlay && !menu && game.phase != "idle" && game.phase != "over"
         pauseButton.isEnabled = midMatch
         pauseButton.setText(if (game.paused) R.string.resume else R.string.pause)
-        newGameButton.isEnabled = canPlay
-        levelButton.isEnabled = connected
+        newGameButton.isEnabled = canPlay && !menu
+        levelButton.isEnabled = connected && game.level.isNotEmpty()
+        gamesButton.isEnabled = connected
+        gamesButton.text = when {
+            !connected || menu -> getString(R.string.games)
+            tennis -> getString(R.string.games_current, getString(R.string.game_tennis))
+            else -> getString(R.string.games_current, game.title)
+        }
+        // The big button under Recenter is the game's own: there only when the game has a use for it.
+        val action = game.action.takeIf { connected && it.isNotEmpty() }
+        actionButton.visibility = if (action == null) View.GONE else View.VISIBLE
+        actionButton.text = action?.uppercase(Locale.US)
+        // Calibrating and the range test are table tennis's.
+        calibrateButton.isEnabled = !connected || tennis
         calibrateButton.setText(
             when {
                 game.calStep >= 0 -> R.string.calibrate_stop
@@ -324,21 +388,16 @@ class MainActivity : Activity() {
             }
         )
         rangeButton.setText(if (game.testStep >= 0) R.string.range_test_stop else R.string.range_test)
-        rangeButton.isEnabled = game.calStep < 0
-        levelButton.text = getString(
-            R.string.level,
-            getString(
-                when (game.level) {
-                    "easy" -> R.string.level_easy
-                    "hard" -> R.string.level_hard
-                    else -> R.string.level_normal
-                }
-            )
-        )
+        rangeButton.isEnabled = game.calStep < 0 && (!connected || tennis)
+        levelButton.text = when (game.level) {
+            "easy" -> getString(R.string.level, getString(R.string.level_easy))
+            "normal" -> getString(R.string.level, getString(R.string.level_normal))
+            "hard" -> getString(R.string.level, getString(R.string.level_hard))
+            else -> getString(R.string.level_none)
+        }
     }
 
     private companion object {
-        val LEVELS = listOf("easy", "normal", "hard")
         const val ADDRESS_POLL_MS = 2000L
     }
 }

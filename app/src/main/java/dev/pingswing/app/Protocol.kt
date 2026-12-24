@@ -13,9 +13,15 @@ internal object Protocol {
         append('}')
     }
 
-    /** A button press: pause, restart, recenter, calibrate, range, or level with the level's key as [value]. */
+    /**
+     * A button press: pause, restart, recenter, calibrate, range, menu, level with the level's key
+     * as [value], or game with the game's id. [value] goes out as it is: it must need no escaping.
+     */
     fun command(name: String, value: String? = null): String =
         if (value == null) "{\"t\":\"cmd\",\"c\":\"$name\"}" else "{\"t\":\"cmd\",\"c\":\"$name\",\"v\":\"$value\"}"
+
+    /** The action button going down or coming up. */
+    fun action(down: Boolean): String = "{\"t\":\"cmd\",\"c\":\"act\",\"v\":${if (down) 1 else 0}}"
 
     /** A setting from the phone's Settings screen: [key] is one of the page's PS.TUNING. */
     fun tune(key: String, value: Double): String = "{\"t\":\"cmd\",\"c\":\"tune\",\"k\":\"$key\",\"v\":$value}"

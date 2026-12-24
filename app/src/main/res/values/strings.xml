@@ -15,7 +15,16 @@
     <string name="level_normal">Normal</string>
     <string name="level_hard">Hard</string>
 
+    <string name="level_none">Level</string>
+
     <string name="score">YOU %1$d : %2$d BOT</string>
+    <string name="score_menu">Pick a game</string>
+    <string name="score_arcade">%1$s · %2$s</string>
+
+    <string name="games">Games</string>
+    <string name="games_current">Game: %1$s</string>
+    <string name="games_all">Show all the games on the TV</string>
+    <string name="game_tennis">Table Tennis</string>
 
     <string name="hint_no_sensor">This phone has no motion sensor the game can use.</string>
     <string name="hint_no_network">Connect to Wi‑Fi, or turn on this phone\'s hotspot and join it from the PC.</string>
@@ -24,6 +33,9 @@
     <string name="hint_recenter">Point the top of the phone at the TV and tap Recenter.</string>
     <string name="hint_calibrating">Calibrating: follow the steps on the TV. The phone buzzes as each position is taken, and twice at the end.</string>
     <string name="hint_range_test">Range test: take the paddle into each ring on the TV and hold it there. The phone buzzes when it is in.</string>
+    <string name="hint_menu">Point the phone at a game on the TV and tap PLAY, or tap Games to pick one here.</string>
+    <string name="hint_menu_unaimed">Tap Games to pick a game here. To point at one on the TV, aim the phone at the TV and tap Recenter first.</string>
+    <string name="hint_over">Game over. Tap New game to play again.</string>
     <string name="hint_paused">Paused.</string>
     <string name="hint_serve">Your serve: flick the phone to toss the ball, then hit it as it comes down</string>
     <string name="hint_play">The paddle on the TV follows your phone. Swing it through the ball.</string>
