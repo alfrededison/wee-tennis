@@ -102,6 +102,18 @@ html, body {
   color: #8df0b0;
 }
 
+#sound {
+  top: auto;
+  right: auto;
+  bottom: 7vmin;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 2.6vmin;
+  color: #ffcf66;
+  border-color: rgba(255, 207, 102, 0.5);
+}
+
 #banner {
   position: absolute;
   left: 50%;
@@ -115,7 +127,7 @@ html, body {
   max-width: 86vw;
 }
 
-#banner[hidden], #power[hidden] {
+#banner[hidden], #power[hidden], #sound[hidden] {
   display: none;
 }
 

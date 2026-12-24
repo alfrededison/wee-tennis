@@ -1,21 +1,34 @@
-// Synthesised sound effects. Browsers only allow audio after a key press or click on the page,
-// so everything is silent until unlock() has run from one.
+// Synthesised sound effects. Most browsers only allow audio after a key press or click on the
+// page (some TV browsers allow it at once), so unlock() is tried as the page loads and again from
+// every press, and everything is silent until one of those has worked.
 (function (root) {
   'use strict';
   var PS = root.PS = root.PS || {};
 
   function Sound() { this.ctx = null; }
 
+  Sound.prototype.supported = function () { return !!(root.AudioContext || root.webkitAudioContext); };
+
   Sound.prototype.unlock = function () {
     var AC = root.AudioContext || root.webkitAudioContext;
     if (!AC) return false;
     try {
       if (!this.ctx) this.ctx = new AC();
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx.state === 'running') return true;
+      var resumed = this.ctx.resume && this.ctx.resume();
+      if (resumed && resumed.catch) resumed.catch(function () {});
     } catch (e) {
       this.ctx = null;
+      return false;
     }
-    return !!this.ctx;
+    try {
+      // Older WebKit starts only once a sound has been started from the press itself.
+      var src = this.ctx.createBufferSource();
+      src.buffer = this.ctx.createBuffer(1, 1, 22050);
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch (e) { /* resume() alone has to do */ }
+    return true;
   };
 
   Sound.prototype.ready = function () { return !!this.ctx && this.ctx.state === 'running'; };
@@ -41,6 +54,10 @@
   Sound.prototype.point = function (won) {
     if (won) { this._tone(660, 0.12, 'triangle', 0.3); this._tone(990, 0.2, 'triangle', 0.3, 0.11); }
     else { this._tone(420, 0.14, 'triangle', 0.28); this._tone(290, 0.24, 'triangle', 0.28, 0.12); }
+  };
+  // Sound has just come on: say so, so that a press on the TV remote is heard to have worked.
+  Sound.prototype.on = function () {
+    this._tone(784, 0.14, 'triangle', 0.3); this._tone(1175, 0.24, 'triangle', 0.3, 0.12);
   };
   Sound.prototype.over = function (won) {
     var notes = won ? [523, 659, 784, 1047] : [392, 330, 262, 196];

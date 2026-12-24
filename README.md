@@ -20,6 +20,8 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
 
 1. Put the phone and the TV/PC on the same Wi‑Fi (or join the PC to the phone's hotspot).
 2. Open Ping Swing on the phone, and type the address it shows into the TV's or PC's browser.
+   If that page says "Sound is off", press OK on the TV remote (or any key) once: a browser plays
+   no sound until something has been pressed on the page itself.
 3. Hold the phone flat like a remote, point its top edge at the screen and tap **Recenter**
    (or press Volume up). Do it again whenever the paddle on screen drifts off.
 4. Tap **Calibrate** and follow the five steps on the TV: hold the phone flat with its top edge

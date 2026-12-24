@@ -231,11 +231,18 @@
     ArrowLeft: ['turn', -1], ArrowRight: ['turn', 1], ArrowUp: ['tilt', 1], ArrowDown: ['tilt', -1],
     Left: ['turn', -1], Right: ['turn', 1], Up: ['tilt', 1], Down: ['tilt', -1]
   };
+  // Any press on this page lets the browser play sound: a key, the TV remote's OK, a click, a touch.
+  ['keydown', 'keyup', 'mousedown', 'pointerdown', 'pointerup', 'touchend', 'click'].forEach(function (type) {
+    window.addEventListener(type, function () { sound.unlock(); }, true);
+  });
+  sound.unlock();   // and some TV browsers let it play without one
+
   window.addEventListener('keydown', function (e) {
-    sound.unlock();
     var now = performance.now();
     if (e.key === 'Enter') {
-      if (phoneActive()) return;
+      // A TV remote's OK is Enter, pressed there for sound: a match played with the phone is
+      // not to start over with the keyboard for that, not even while the phone has gone quiet.
+      if (phoneActive() || (mode === 'phone' && game.phase !== 'over')) return;
       if (mode !== 'keys') { mode = 'keys'; game.startMatch(); }
       else if (game.phase === 'idle' || game.phase === 'over') game.startMatch();
     } else if (e.key === ' ' || e.key === 'Spacebar') {
@@ -258,7 +265,6 @@
     keys.moveTo(at[0], at[1]);
   });
   window.addEventListener('mousedown', function () {
-    sound.unlock();
     if (mode === 'keys') keys.swingNow(performance.now(), false);
   });
   window.addEventListener('resize', function () { renderer.resize(); });
@@ -266,6 +272,7 @@
   // ---- HUD -----------------------------------------------------------------------------------
 
   var shown = {};
+  var wasHeard = false;           // sound was playing at the last look
   function setText(id, text) {
     if (shown[id] === text) return;
     shown[id] = text;
@@ -347,7 +354,6 @@
     else if (mode === 'keys') text = 'Mouse moves the paddle \u00b7 Space swings \u00b7 Shift+Space smashes \u00b7 Arrows angle it \u00b7 P pauses \u00b7 1 2 3 level';
     else if (mode === 'phone') text = 'Vol+ on the phone recenters \u00b7 Vol\u2212 pauses';
     else text = 'Demo';
-    if (!sound.ready()) text += '  \u00b7  Press any key here for sound';
     return text;
   }
 
@@ -368,6 +374,14 @@
     if (b) { setText('banner-title', b[0]); setText('banner-sub', b[1]); }
     setFlag('banner', 'small', !!b && (!!calibrator || !!rangeTest || (game.phase === 'serve' && !game.paused && mode !== null)),
       toggleClass('small'));
+
+    // Playing with the phone gives this page no press to turn its sound on with: ask for one.
+    var heard = sound.ready();
+    if (heard && !wasHeard) sound.on();
+    wasHeard = heard;
+    setFlag('sound', 'hidden', heard, setHidden);
+    setText('sound', sound.supported() ? 'Sound is off \u00b7 press OK on the TV remote, or any key here'
+      : 'This browser cannot play sound');
 
     setFlag('power', 'hidden', now - powerAt > 1600, setHidden);
     setText('footer', footerText(now));
