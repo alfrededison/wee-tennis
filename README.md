@@ -10,6 +10,7 @@ Android phone is the paddle, the pointer and the button.
 | Road Racer | Twist the phone to steer through traffic; hold Boost to burn nitro |
 | Saucer Attack | Point to fly the ship, hold Fire to shoot down swooping saucers |
 | Balloon Pop | Aim the crosshair, pop rising balloons with darts, spare birds and spiky ones |
+| Fruit Slash | Sweep the pointer fast through tossed fruit; never cut the spiked firecrackers |
 
 ## How it works
 
