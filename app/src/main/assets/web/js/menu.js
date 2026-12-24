@@ -6,7 +6,7 @@
   var PS = root.PS = root.PS || {};
   var F = PS.FIELD;
 
-  var GAP = 30, TOP = 222, BOTTOM = 852, SIDE = 75;
+  var GAP = 30, TOP = 240, BOTTOM = 846, SIDE = 75;
 
   // Where the cards go, for `n` games: up to four in a row, each row centred.
   PS.menuLayout = function (n) {
