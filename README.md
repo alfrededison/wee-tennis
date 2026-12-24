@@ -7,6 +7,7 @@ Android phone is the paddle, the pointer and the button.
 | --- | --- |
 | Table Tennis | Swing the phone like a paddle and beat the bot to 11 |
 | Gift Catch | Slide the sack under falling presents; let the coal drop past |
+| Road Racer | Twist the phone to steer through traffic; hold Boost to burn nitro |
 
 ## How it works
 
