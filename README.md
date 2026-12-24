@@ -6,6 +6,7 @@ Android phone is the paddle, the pointer and the button.
 | Game | How it is played |
 | --- | --- |
 | Table Tennis | Swing the phone like a paddle and beat the bot to 11 |
+| Gift Catch | Slide the sack under falling presents; let the coal drop past |
 
 ## How it works
 
