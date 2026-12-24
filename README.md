@@ -13,6 +13,7 @@ Android phone is the paddle, the pointer and the button.
 | Fruit Slash | Sweep the pointer fast through tossed fruit; never cut the spiked firecrackers |
 | Sky Glider | Tip the phone up and down to fly through rings and dodge storms |
 | Goalie | Point the gloves at each penalty to save it; let wide ones go |
+| Bowling | Swing your arm as if rolling a ball down the lane: ten frames, strikes and spares |
 
 ## How it works
 
@@ -46,13 +47,36 @@ opened by its address, e.g. `http://<phone>:8080/#tennis`.
 
 ### The arcade games
 
-All but table tennis are played with the phone held flat like a remote, pointing at the screen.
+All but table tennis and Bowling are played with the phone held flat like a remote, pointing at
+the screen.
 Turning it left, right, up and down moves a pointer (or a basket, a car, a ship) across the
 screen; some games also take a twist of the phone, like a steering wheel. Where a game has a use
 for a button, a big one appears on the phone under Recenter, named for what it does there. A
 round counts in from three while the TV says how the game is played, and the best score of each
 game at each level is kept by the TV's browser. **Settings** has a Pointer reach slider for how
 far a turn of the phone carries the pointer.
+
+### The games that make you move
+
+Bowling is played with the arm and the whole body, not by pointing. Make some room,
+hold the phone firmly from start to end, and stand facing the screen.
+
+1. Point the phone at the screen and tap **Recenter**, as for the other games, then open the game.
+2. While it counts in, take the phone up the way the TV says and try a few moves: they are shown,
+   but not counted yet.
+3. The buttons on the phone are the same as in the other games. A touch that comes while the phone
+   is being swung or shaken is taken for the hand around it, and presses nothing.
+   Volume up does not recenter while a round is on, for the same reason: use the button.
+
+- **Bowling**: let the arm hang, swing it back, then forward past your leg. The ball leaves by itself
+  at the front of the swing: **do not let go of the phone**. A harder swing rolls faster, the ball
+  goes the way you swing, and a twist of the wrist curves it. To aim, hold the arm back for a moment
+  and turn it: the line on the lane follows, and the ball will go where it points. The two big buttons ◀ ▶ on the
+  phone take the ball to where you want to start from: then bowl straight on, or right across the
+  lane.
+
+If moves are missed, or seen when you made none, **Settings** has a slider for it: Bowling:
+swing.
 
 ### Table tennis
 
@@ -118,6 +142,12 @@ game has to provide. An arcade game is a `play(env)` that returns one round: a s
 levels, the best score, the HUD, the phone's buttons and the mouse and keyboard all come with
 the host.
 
+A game played by moving the phone about (`bowling.js`) also has a `motion(sample)`, which
+gets every motion sample, and `grip: true`, which has the phone
+ignore the touches of a hand that is swinging it.
+`tests/web/hand.js` is a made-up hand to test one with, and
+`node tests/tools/record-motion.js 60 motion.json <phone>:8080` records a real one.
+
 ## Building
 
 Needs the Android SDK (platform 36) and JDK 17 or newer.
@@ -164,6 +194,7 @@ The phone's web server:
 `tests/e2e/range-test.js` take it through a calibration and a range test with a made-up phone;
 `tests/e2e/library.js` picks games from the menu with a made-up phone and with the keyboard;
 `tests/e2e/play-game.js <game>` plays an arcade game with the mouse;
+`tests/e2e/move-game.js bowling <output.webm>` plays Bowling by the motion of a made-up phone alone;
 `tests/e2e/phone-link.js` drives the app on an emulator and the page together. All of them need
 Playwright on `NODE_PATH`.
 
