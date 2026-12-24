@@ -11,6 +11,7 @@ Android phone is the paddle, the pointer and the button.
 | Saucer Attack | Point to fly the ship, hold Fire to shoot down swooping saucers |
 | Balloon Pop | Aim the crosshair, pop rising balloons with darts, spare birds and spiky ones |
 | Fruit Slash | Sweep the pointer fast through tossed fruit; never cut the spiked firecrackers |
+| Sky Glider | Tip the phone up and down to fly through rings and dodge storms |
 
 ## How it works
 
