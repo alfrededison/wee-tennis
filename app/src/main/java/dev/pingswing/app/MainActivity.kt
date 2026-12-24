@@ -1,19 +1,25 @@
 package dev.pingswing.app
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
@@ -106,8 +112,32 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        } else if (savedInstanceState == null) {
+            askToRunWithScreenOff()
         }
         render()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        askToRunWithScreenOff()         // one question at a time
+    }
+
+    /**
+     * Asks, each time the app is opened until the answer is yes, to be exempt from battery
+     * optimisation. Without that, Samsung phones freeze the whole app, foreground service and all,
+     * two minutes after the screen goes off, and the motion and the link stop with it.
+     */
+    @SuppressLint("BatteryLife")        // the app is not on Google Play, whose rules this is about
+    private fun askToRunWithScreenOff() {
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            )
+        } catch (e: ActivityNotFoundException) {
+            Log.w("PingSwing", "This phone cannot ask for the battery exemption; the paddle may stop with the screen off", e)
+        }
     }
 
     override fun onStart() {

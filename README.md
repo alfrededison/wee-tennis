@@ -66,7 +66,9 @@ values can be set from the address, e.g. `?tune=translation:2,feed:0`; the names
 `app/src/main/assets/web/tuning.json`.
 
 The paddle keeps working with the phone's screen off (a notification shows while it runs, with a
-Stop button). Leaving the app with the screen on stops it.
+Stop button). Leaving the app with the screen on stops it. For this the app asks, when opened, to be
+left out of battery optimisation: say yes, or a Samsung phone freezes it two minutes after
+the screen goes off.
 
 Volume down pauses. The phone also has Pause, Level (Easy / Normal / Hard) and New game buttons.
 
