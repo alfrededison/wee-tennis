@@ -1,6 +1,7 @@
 // Plays one of the arcade games in Chrome with the mouse and Space, and records it: the pointer
 // goes where the game's own idea of a player (its auto()) points, or wanders if it has none.
 //   NODE_PATH=<dir containing playwright> node tests/e2e/play-game.js <game id> <output.webm> [seconds] [dir for two screenshots]
+// With ONLY=1 in the environment the page has no other arcade game in it.
 // Passes when the game opened from its card in the menu, counted in and scored, stood still while
 // paused (P), started again after a round ended, and Escape led back to the menu, with no errors
 // on the page.
@@ -20,7 +21,7 @@ const SIZE = { width: 1280, height: 720 };
   const shots = process.argv[5] ? path.resolve(process.argv[5]) : null;
   if (!id) throw new Error('usage: play-game.js <game id> <output.webm> [seconds] [screenshot dir]');
   const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pingswing-video-'));
-  const server = await start(0);
+  const server = await start(0, process.env.ONLY ? id : null);
   const browser = await chromium.launch({ channel: 'chrome', args: [`--window-size=${SIZE.width},${SIZE.height}`] });
   const context = await browser.newContext({ viewport: SIZE, recordVideo: { dir: videoDir, size: SIZE } });
   await recordInput(context);
