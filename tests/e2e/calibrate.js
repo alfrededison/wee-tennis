@@ -37,7 +37,7 @@ const UPRIGHT = { yaw: 0, pitch: 1.17, hand: [0, 0, 0] };
 
   let failure = null;
   try {
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/#tennis`);
     for (let i = 0; i < 50 && !phone.socket; i++) await page.waitForTimeout(100);
     if (!phone.socket) throw new Error('the page did not connect to the phone');
     const title = () => page.evaluate(() => (document.getElementById('banner').hidden ? '' : document.getElementById('banner-title').textContent));

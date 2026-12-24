@@ -28,7 +28,7 @@ const POINTS_TO_PLAY = 3;
   let swings = 0;         // Space presses
   let seen = { contacts: 0, returns: 0, you: 0, bot: 0 };
   try {
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/#tennis`);
     await page.evaluate(() => {
       // Count what the game itself reports: the player's paddle meeting the ball, and the bot's hits.
       const game = window.pingSwing.game, events = game.events;

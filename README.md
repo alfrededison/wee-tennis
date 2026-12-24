@@ -1,19 +1,23 @@
 # Ping Swing
 
-Table tennis you play by swinging your phone. The game is shown on a TV or PC monitor; the
-Android phone is the paddle.
+Games you play by swinging and pointing your phone. They are shown on a TV or PC monitor; the
+Android phone is the paddle, the pointer and the button.
+
+| Game | How it is played |
+| --- | --- |
+| Table Tennis | Swing the phone like a paddle and beat the bot to 11 |
 
 ## How it works
 
 - The **phone app** reads its motion sensors, runs a small web server, and streams the motion
   over Wi‑Fi. Nothing is installed on the TV.
-- The **TV or PC** opens the address shown on the phone in its browser. That page draws the game
-  and runs all of its logic (physics, rules, the bot).
+- The **TV or PC** opens the address shown on the phone in its browser. That page shows the
+  games to pick from, draws the one that is on and runs all of its logic (physics, rules, the bot).
 
 ```
 phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    sensors   ── WebSocket /ws: motion, buttons ──▶
-             ◀── score, "the paddle hit the ball" (the phone buzzes)
+             ◀── the games there are, the score, "the paddle hit the ball" (the phone buzzes)
 ```
 
 ## Playing
@@ -23,8 +27,29 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    If that page says "Sound is off", press OK on the TV remote (or any key) once: a browser plays
    no sound until something has been pressed on the page itself.
 3. Hold the phone flat like a remote, point its top edge at the screen and tap **Recenter**
-   (or press Volume up). Do it again whenever the paddle on screen drifts off.
-4. Tap **Calibrate** and follow the five steps on the TV: hold the phone flat with its top edge
+   (or press Volume up). Do it again whenever the pointer or the paddle on screen drifts off.
+4. Pick a game: point the phone at its card on the TV and tap **PLAY**, or tap **Games** on the
+   phone and choose from the list. **Games** is also the way to another game, or back to the cards.
+
+Volume down pauses. The phone also has Pause, Level (Easy / Normal / Hard) and New game buttons.
+
+No phone handy? Click a game, or choose one with the arrow keys and Enter: every game can be
+played with the mouse and the keyboard, and Escape leads back to the cards. A game can also be
+opened by its address, e.g. `http://<phone>:8080/#tennis`.
+
+### The arcade games
+
+All but table tennis are played with the phone held flat like a remote, pointing at the screen.
+Turning it left, right, up and down moves a pointer (or a basket, a car, a ship) across the
+screen; some games also take a twist of the phone, like a steering wheel. Where a game has a use
+for a button, a big one appears on the phone under Recenter, named for what it does there. A
+round counts in from three while the TV says how the game is played, and the best score of each
+game at each level is kept by the TV's browser. **Settings** has a Pointer reach slider for how
+far a turn of the phone carries the pointer.
+
+### Table tennis
+
+1. Tap **Calibrate** and follow the five steps on the TV: hold the phone flat with its top edge
    pointing at the screen, as for Recenter (you get three seconds to take that up), then reach
    forward, up, left and right as far as you would in play, holding still at each until the
    phone buzzes. From then on those reaches of
@@ -33,7 +58,7 @@ phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    eight spots, one after another, to take the paddle into and hold it at, and says at the end
    which ones it did not get to, how long holding it there took, and how soon it was near enough
    to have met a ball there.
-5. Hold the phone like a paddle: the screen is the face of the blade and the top edge its tip.
+2. Hold the phone like a paddle: the screen is the face of the blade and the top edge its tip.
    The paddle on the TV moves and turns the way the phone does.
    - Point the phone to the right and the paddle goes out to the right; raise the tip and it
      goes up; move your hand and it moves with it.
@@ -72,11 +97,19 @@ Stop button). Leaving the app with the screen on stops it. For this the app asks
 left out of battery optimisation: say yes, or a Samsung phone freezes it two minutes after
 the screen goes off.
 
-Volume down pauses. The phone also has Pause, Level (Easy / Normal / Hard) and New game buttons.
+With the mouse and the keyboard, the mouse moves the paddle, Space pushes it forward through the
+ball and the arrow keys angle its face.
 
-No phone handy? Open the page and press Enter: the mouse moves the paddle, Space pushes it
-forward through the ball and the arrow keys angle its face.
-Add `?auto` to the address to watch a demo.
+Add `?auto` to the address to watch a demo of a game, e.g. `http://<phone>:8080/?auto#tennis`.
+
+## Adding a game
+
+A game is one file in `app/src/main/assets/web/js/games/` that calls `PS.registerGame`, plus a
+`<script>` line for it in `index.html`; the phone needs nothing new. `js/games.js` says what a
+game has to provide. An arcade game is a `play(env)` that returns one round: a score, an
+`update(dt, input)` and a `draw(g, now)` in a field of 1600 × 900 units. Counting in, pausing,
+levels, the best score, the HUD, the phone's buttons and the mouse and keyboard all come with
+the host.
 
 ## Building
 
@@ -106,11 +139,12 @@ On another system, set `PING_SWING_KEYSTORE` and `PING_SWING_KEYSTORE_PASSWORD` 
 
 ## Tests
 
-Game logic (physics, rules, recenter maths, phone motion to paddle, calibration, the range test,
-the paddle meeting the ball, whole simulated matches):
+Game logic. Table tennis (physics, rules, recenter maths, phone motion to paddle, calibration,
+the range test, the paddle meeting the ball, whole simulated matches), the library (the pointer,
+the menu, the arcade host) and every arcade game played for minutes on end at each level:
 
 ```bash
-node --test tests/web/game.test.js
+node --test tests/web/*.test.js
 ```
 
 The phone's web server:
@@ -119,9 +153,11 @@ The phone's web server:
 ./gradlew :app:testDebugUnitTest
 ```
 
-`tests/e2e/keyboard-play.js` plays the page in Chrome; `tests/e2e/calibrate.js` and
+`tests/e2e/keyboard-play.js` plays table tennis in Chrome; `tests/e2e/calibrate.js` and
 `tests/e2e/range-test.js` take it through a calibration and a range test with a made-up phone;
-`tests/e2e/phone-link.js` drives the app on an emulator and the page together. All four need
+`tests/e2e/library.js` picks games from the menu with a made-up phone and with the keyboard;
+`tests/e2e/play-game.js <game>` plays an arcade game with the mouse;
+`tests/e2e/phone-link.js` drives the app on an emulator and the page together. All of them need
 Playwright on `NODE_PATH`.
 
 ## Layout
@@ -129,10 +165,14 @@ Playwright on `NODE_PATH`.
 | Path | What |
 | --- | --- |
 | `app/src/main/java/dev/pingswing/app/` | The phone app: sensors, web server, the service that keeps them running, controller and settings screen |
-| `app/src/main/assets/web/` | The game page the TV loads |
-| `app/src/main/assets/web/js/physics.js` | Ball flight, bounces, shot solvers, level settings |
-| `app/src/main/assets/web/js/game.js` | Rules, serving, the bot, the paddle meeting the ball |
+| `app/src/main/assets/web/` | The page the TV loads |
+| `app/src/main/assets/web/js/shell.js` | The link to the phone, who is playing and with what, the game that is on |
+| `app/src/main/assets/web/js/games.js` | What a game is, where the phone points, the host of the arcade games |
+| `app/src/main/assets/web/js/menu.js` | The cards to pick a game from |
+| `app/src/main/assets/web/js/games/` | The games, one file each; `tennis.js` is table tennis's match, HUD, calibrating and range test |
+| `app/src/main/assets/web/js/physics.js` | Table tennis: ball flight, bounces, shot solvers, level settings |
+| `app/src/main/assets/web/js/game.js` | Table tennis: rules, serving, the bot, the paddle meeting the ball |
 | `app/src/main/assets/web/js/controller.js` | Phone motion to where the paddle is and how it is turned |
 | `app/src/main/assets/web/js/calibrate.js` | Calibration: taking the player's reach, and the paddle's place for a phone turned like it |
 | `app/src/main/assets/web/js/rangetest.js` | Range test: spots to take the paddle to, and which of them it got to |
-| `app/src/main/assets/web/js/render.js` | Drawing |
+| `app/src/main/assets/web/js/render.js` | Table tennis: drawing |

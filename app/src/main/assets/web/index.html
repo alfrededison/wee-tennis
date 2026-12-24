@@ -11,7 +11,7 @@
 <canvas id="scene"></canvas>
 <div id="vignette"></div>
 
-<div id="scoreboard">
+<div id="scoreboard" hidden>
   <div class="side">
     <span class="serve" id="serve-you"></span>
     <span class="name">YOU</span>
@@ -23,6 +23,13 @@
     <span class="name">BOT</span>
     <span class="serve" id="serve-bot"></span>
   </div>
+</div>
+
+<div id="arcade" hidden>
+  <span class="name" id="arcade-title"></span>
+  <span class="pts" id="arcade-score">0</span>
+  <span class="lives" id="arcade-lives"></span>
+  <span class="level" id="arcade-extra"></span>
 </div>
 
 <div id="link" class="pill">Waiting for phone</div>
@@ -45,6 +52,9 @@
 <script src="js/game.js"></script>
 <script src="js/render.js"></script>
 <script src="js/audio.js"></script>
-<script src="js/main.js"></script>
+<script src="js/games.js"></script>
+<script src="js/menu.js"></script>
+<script src="js/games/tennis.js"></script>
+<script src="js/shell.js"></script>
 </body>
 </html>

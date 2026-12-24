@@ -23,7 +23,7 @@
   PS.ARM_PIVOT = [0, TABLE.H + 0.20, TABLE.L / 2 + 0.50];
   PS.PADDLE_REST = [0, TABLE.H + 0.20, TABLE.L / 2 + 0.25];   // the pivot less the default reachZ
 
-  // How the phone drives the paddle. The phone app has a Settings screen for these (its sliders
+  // How the phone drives the paddle, and the pointer. The phone app has a Settings screen for these (its sliders
   // are described by ../tuning.json, which must list the same keys and values), and any of them
   // can also be set from the address, e.g. ?tune=translation:2,feed:0.
   PS.TUNING = {
@@ -38,7 +38,8 @@
     hitRadius: 0.24,      // metres from the middle of the blade within which the ball is met
     powerSpeed: 3.0,      // paddle speed (m/s) that gives a full-power shot
     serveSpeed: 0.9,      // m/s of the flick that tosses the ball, and of a stroke driven at it
-    feed: 1.0             // scales how much the bot plays the ball to where the paddle is held
+    feed: 1.0,            // scales how much the bot plays the ball to where the paddle is held
+    pointer: 1.0          // the menu and the arcade games: how far a turn of the phone moves the pointer
   };
 
   // Sets one of them, if it is one and the value is a sane number. Returns whether it did.

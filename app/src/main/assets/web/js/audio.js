@@ -46,6 +46,25 @@
     osc.start(t); osc.stop(t + dur + 0.02);
   };
 
+  // For the arcade games: a note of `freq` Hz lasting `dur` seconds, of an oscillator `type`, at
+  // `gain` (0..1), `delay` seconds from now, sliding to `slideTo` Hz if given.
+  Sound.prototype.tone = function (freq, dur, type, gain, delay, slideTo) {
+    this._tone(freq, dur, type || 'triangle', gain === undefined ? 0.3 : gain, delay, slideTo);
+  };
+
+  // ... and a burst of noise that dies away over `dur` seconds: a crash, an explosion.
+  Sound.prototype.noise = function (dur, gain, delay) {
+    if (!this.ready()) return;
+    var c = this.ctx, t = c.currentTime + (delay || 0), n = Math.max(1, Math.floor(c.sampleRate * dur)), i;
+    var buffer = c.createBuffer(1, n, c.sampleRate), data = buffer.getChannelData(0);
+    for (i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = c.createBufferSource(), amp = c.createGain();
+    src.buffer = buffer;
+    amp.gain.setValueAtTime(gain === undefined ? 0.3 : gain, t);
+    src.connect(amp); amp.connect(c.destination);
+    src.start(t);
+  };
+
   Sound.prototype.paddle = function (power) {
     this._tone(1250 + 500 * power, 0.07, 'triangle', 0.35 + 0.3 * power, 0, 700);
   };

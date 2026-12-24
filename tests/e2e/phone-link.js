@@ -86,7 +86,7 @@ function tapPhone(views, prefix) {
   try {
     // 1. The page loads from the phone and the motion stream reaches it.
     for (let i = 0; ; i++) {
-      try { await page.goto(`http://127.0.0.1:${PORT}/?tune=translation:0`, { timeout: 3000 }); break; } catch (e) { if (i > 10) throw e; await sleep(500); }
+      try { await page.goto(`http://127.0.0.1:${PORT}/?tune=translation:0#tennis`, { timeout: 3000 }); break; } catch (e) { if (i > 10) throw e; await sleep(500); }
     }
     await page.evaluate(() => {
       // Count the player's hits as the game reports them.
