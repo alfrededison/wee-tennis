@@ -394,14 +394,52 @@
     };
   }
 
-  // The card's picture: the table from above its near end, the ball on its way over the net.
+  // A paddle of the card's picture: its blade at (x, y), r across, turned by `turn`.
+  function artPaddle(g, x, y, r, turn, rubber) {
+    g.save();
+    g.translate(x, y);
+    g.rotate(turn);
+    g.fillStyle = '#d9b48a';
+    g.fillRect(-r * 0.16, r * 0.85, r * 0.32, r * 1.05);
+    g.fillStyle = rubber;
+    g.save();
+    g.scale(0.84, 1);
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
+    g.restore();
+    g.restore();
+  }
+
+  // The card's picture: the table from above its near end, and a rally. Two paddles, the player's
+  // near and red, the bot's far and blue, hit the ball to and fro over the net.
+  var ART_RALLY = 1.7;            // seconds from one paddle to the other and back
+  var ART_BOUNCE = 0.68;          // how far along its way the ball meets the table
   function art(g, w, h, t) {
     var hall = g.createLinearGradient(0, 0, 0, h);
     hall.addColorStop(0, '#0b1433');
     hall.addColorStop(1, '#1a2c58');
     g.fillStyle = hall;
     g.fillRect(0, 0, w, h);
-    var cx = w / 2, top = h * 0.38, bottom = h * 1.05, half0 = w * 0.2, half1 = w * 0.46;
+
+    var cx = w / 2, top = h * 0.42, bottom = h * 1.05, half0 = w * 0.19, half1 = w * 0.47;
+    // Where in the rally it is: the near paddle hits at 0, the far one at a half. `swing` is 1 as
+    // a paddle meets the ball and gone a moment before and after.
+    var c = (t / ART_RALLY) % 1, out = c < 0.5, v = out ? c * 2 : c * 2 - 1;
+    var nearSwing = Math.max(0, 1 - Math.min(c, 1 - c) / 0.11), farSwing = Math.max(0, 1 - Math.abs(c - 0.5) / 0.11);
+    var near = { x: cx + w * 0.16, y: h * 0.8, r: h * 0.17 }, far = { x: cx - w * 0.08, y: h * 0.31, r: h * 0.085 };
+
+    // The ball: from one paddle to the other, over the net in one arc, off the table in a small one.
+    var e = out ? v : 1 - v;                                  // 0 at the near paddle, 1 at the far one
+    var size = 1 - 0.5 * e;
+    var bx = near.x + (far.x - near.x) * e, floor = near.y + (far.y - near.y) * e + h * 0.05 * size;
+    var lift = v < ART_BOUNCE ? Math.sin(Math.PI * v / ART_BOUNCE) * h * 0.26 : Math.sin(Math.PI * (v - ART_BOUNCE) / (1 - ART_BOUNCE)) * h * 0.11;
+    function ball() {
+      g.fillStyle = '#ffb347';
+      g.beginPath(); g.arc(bx, floor - h * 0.05 * size - lift * size, h * 0.048 * size, 0, Math.PI * 2); g.fill();
+    }
+
+    // The bot's paddle is beyond the far end: the table hides the end of its handle.
+    artPaddle(g, far.x + w * 0.012 * Math.sin(t * 2.3), far.y + h * 0.05 * farSwing, far.r, 0.35 - 0.8 * farSwing, '#2f6fe0');
+
     g.beginPath();
     g.moveTo(cx - half0, top); g.lineTo(cx + half0, top); g.lineTo(cx + half1, bottom); g.lineTo(cx - half1, bottom);
     g.closePath();
@@ -411,26 +449,24 @@
     g.lineWidth = 3;
     g.stroke();
     g.beginPath(); g.moveTo(cx, top); g.lineTo(cx, bottom); g.stroke();
+
     var netY = top + (bottom - top) * 0.36, netHalf = half0 + (half1 - half0) * 0.36;
+    if (e < 0.9) {                                            // its shadow, while it is over the table
+      g.fillStyle = 'rgba(4,10,28,0.35)';
+      g.save();
+      g.translate(bx, floor);
+      g.scale(1, 0.4);
+      g.beginPath(); g.arc(0, 0, h * 0.05 * size, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+    if (e > 0.5) ball();                                      // beyond the net
     g.fillStyle = 'rgba(255,255,255,0.3)';
     g.fillRect(cx - netHalf - 6, netY - h * 0.09, 2 * netHalf + 12, h * 0.09);
     g.fillStyle = '#fff';
     g.fillRect(cx - netHalf - 6, netY - h * 0.09, 2 * netHalf + 12, 3);
-    var u = (t * 0.7) % 1, bx = cx + (u - 0.5) * w * 0.34;
-    var by = top + (bottom - top) * (0.1 + 0.6 * u) - Math.abs(Math.sin(u * Math.PI * 2)) * h * 0.3;
-    g.fillStyle = '#ffb347';
-    g.beginPath(); g.arc(bx, by, h * 0.045, 0, Math.PI * 2); g.fill();
-    g.save();
-    g.translate(w * 0.76, h * 0.74);
-    g.rotate(-0.5);
-    g.fillStyle = '#c8553d';
-    g.save();
-    g.scale(0.82, 1);
-    g.beginPath(); g.arc(0, 0, h * 0.16, 0, Math.PI * 2); g.fill();
-    g.restore();
-    g.fillStyle = '#d9b48a';
-    g.fillRect(-h * 0.025, h * 0.14, h * 0.05, h * 0.16);
-    g.restore();
+
+    artPaddle(g, near.x + w * 0.015 * Math.sin(t * 1.9), near.y - h * 0.07 * nearSwing, near.r, -0.5 + 0.8 * nearSwing, '#e2483d');
+    if (e <= 0.5) ball();
   }
 
   PS.registerGame({
