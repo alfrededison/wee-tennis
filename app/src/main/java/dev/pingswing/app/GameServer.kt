@@ -63,8 +63,9 @@ class GameServer(
     }
 
     /**
-     * Sends a text message to every connected page. A [droppable] message (motion) replaces any
-     * droppable message still waiting to go out, so a slow link gets fresh samples, not a backlog.
+     * Sends a text message to every connected page. Of the [droppable] messages (motion) only the
+     * last second's wait for a link that has stalled, and then go out together: a jump is a quarter
+     * of a second of samples, and is not seen in the first and the last of them.
      */
     fun broadcast(text: String, droppable: Boolean = false) {
         if (displays.isEmpty()) return
@@ -246,14 +247,16 @@ class GameServer(
         private val lock = ReentrantLock()
         private val ready = lock.newCondition()
         private val reliable = ArrayDeque<ByteArray>()
-        private var latest: ByteArray? = null
+        private val motion = ArrayDeque<ByteArray>()
         private var open = true
 
         fun send(frame: ByteArray, droppable: Boolean) {
             lock.withLock {
                 if (!open) return
-                if (droppable) latest = frame
-                else if (reliable.size < MAX_QUEUED) reliable.addLast(frame)
+                if (droppable) {
+                    if (motion.size >= MAX_MOTION) motion.removeFirst()
+                    motion.addLast(frame)
+                } else if (reliable.size < MAX_QUEUED) reliable.addLast(frame)
                 ready.signal()
             }
         }
@@ -262,12 +265,17 @@ class GameServer(
             try {
                 val out = socket.getOutputStream()
                 while (true) {
-                    val frame = lock.withLock {
-                        while (open && reliable.isEmpty() && latest == null) ready.await()
+                    val batch = lock.withLock {
+                        while (open && reliable.isEmpty() && motion.isEmpty()) ready.await()
                         if (!open) return
-                        reliable.removeFirstOrNull() ?: latest.also { latest = null }
-                    } ?: continue
-                    out.write(frame)
+                        val all = ByteArrayOutputStream()
+                        for (queue in listOf(reliable, motion)) {
+                            queue.forEach { all.write(it, 0, it.size) }
+                            queue.clear()
+                        }
+                        all.toByteArray()
+                    }
+                    out.write(batch)
                     out.flush()
                 }
             } catch (e: IOException) {
@@ -325,6 +333,7 @@ class GameServer(
         const val REQUEST_TIMEOUT_MS = 10_000
         const val MAX_HEADER_BYTES = 16 * 1024
         const val MAX_QUEUED = 256
+        const val MAX_MOTION = 100          // samples: a second of them
         const val MAX_CONNECTIONS = 16
 
         /**

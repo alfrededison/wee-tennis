@@ -154,6 +154,23 @@ class GameServerTest {
     }
 
     @Test
+    fun motionThatPilesUpIsSentAndNotDropped() {
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5000
+            val input = socket.getInputStream()
+            socket.getOutputStream().write(upgrade(origin = "http://127.0.0.1:$port"))
+            readHead(input)
+            assertEquals(1, displayCounts.poll(5, TimeUnit.SECONDS))
+            // Faster than anything can be sent, as after a stall.
+            for (i in 0 until 90) server.broadcast("m$i", droppable = true)
+            for (i in 0 until 90) {
+                assertEquals(0x81, input.read())
+                assertEquals("m$i", String(input.readNBytes(input.read())))
+            }
+        }
+    }
+
+    @Test
     fun aPageFromAnotherSiteCannotListenIn() {
         val reply = raw(String(upgrade(origin = "http://evil.example")))
         assertEquals(403, reply.statusCode())
