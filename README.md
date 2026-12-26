@@ -14,6 +14,7 @@ Android phone is the paddle, the pointer and the button.
 | Sky Glider | Tip the phone up and down to fly through rings and dodge storms |
 | Goalie | Point the gloves at each penalty to save it; let wide ones go |
 | Bowling | Swing your arm as if rolling a ball down the lane: ten frames, strikes and spares |
+| Splash Run | Jog on the spot to run, stand still to stop at fire, spikes and falling rocks, jump the gaps; at each stage's boss lean to dodge and shake to shoot. Endless |
 
 ## How it works
 
@@ -47,8 +48,8 @@ opened by its address, e.g. `http://<phone>:8080/#tennis`.
 
 ### The arcade games
 
-All but table tennis and Bowling are played with the phone held flat like a remote, pointing at
-the screen.
+All but table tennis, Bowling and Splash Run are played with the phone held flat like a remote,
+pointing at the screen.
 Turning it left, right, up and down moves a pointer (or a basket, a car, a ship) across the
 screen; some games also take a twist of the phone, like a steering wheel. Where a game has a use
 for a button, a big one appears on the phone under Recenter, named for what it does there. A
@@ -58,7 +59,7 @@ far a turn of the phone carries the pointer.
 
 ### The games that make you move
 
-Bowling is played with the arm and the whole body, not by pointing. Make some room,
+Bowling and Splash Run are played with the arms and the whole body, not by pointing. Make some room,
 hold the phone firmly from start to end, and stand facing the screen.
 
 1. Point the phone at the screen and tap **Recenter**, as for the other games, then open the game.
@@ -74,9 +75,17 @@ hold the phone firmly from start to end, and stand facing the screen.
   and turn it: the line on the lane follows, and the ball will go where it points. The two big buttons ◀ ▶ on the
   phone take the ball to where you want to start from: then bowl straight on, or right across the
   lane.
+- **Splash Run**: an endless run from a wall of fire. Hold the phone as you like and jog on the
+  spot: she runs while you jog and stops when you stand still. Jets of fire and spears from the
+  floor come and go, and rocks fall where the road is marked: stop in front of them, and run on
+  when the TV says GO. Gaps and low beams are jumped: really jump. Do not stand about, the fire
+  behind catches up. At the end of each stage a boss waits: stand, lean to a side (or tilt the
+  phone like a wheel) to step out of the way of its fire, and shake the phone to squirt it, straight
+  ahead: there is no aiming. Beat it and the next stage begins, a little faster. A panel on the TV
+  shows what the game makes of your moves.
 
-If moves are missed, or seen when you made none, **Settings** has a slider for it: Bowling:
-swing.
+If moves are missed, or seen when you made none, **Settings** has a slider for each game: Bowling:
+swing, and Splash Run: jog, lean and shake.
 
 ### Table tennis
 
@@ -136,13 +145,15 @@ Add `?auto` to the address to watch a demo of a game, e.g. `http://<phone>:8080/
 ## Adding a game
 
 A game is one file in `app/src/main/assets/web/js/games/` that calls `PS.registerGame`, plus a
-`<script>` line for it in `index.html`; the phone needs nothing new. `js/games.js` says what a
+`<script>` line for it in `index.html`; the phone needs nothing new. (A big one may keep parts of
+itself in files named after it, loaded before it: Splash Run has `splash-run-body.js`, what the
+player's body does, and `splash-run-art.js`, the drawing.) `js/games.js` says what a
 game has to provide. An arcade game is a `play(env)` that returns one round: a score, an
 `update(dt, input)` and a `draw(g, now)` in a field of 1600 × 900 units. Counting in, pausing,
 levels, the best score, the HUD, the phone's buttons and the mouse and keyboard all come with
 the host.
 
-A game played by moving the phone about (`bowling.js`) also has a `motion(sample)`, which
+A game played by moving the phone about (`splash-run.js`, `bowling.js`) also has a `motion(sample)`, which
 gets every motion sample, and `grip: true`, which has the phone
 ignore the touches of a hand that is swinging it.
 `tests/web/hand.js` is a made-up hand to test one with, and

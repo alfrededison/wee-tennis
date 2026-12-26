@@ -12,5 +12,8 @@
   {"key": "serveSpeed", "label": "Toss flick", "hint": "Speed in m/s of the flick that tosses the ball for your serve. Raise it if the ball is tossed by itself; the stroke that then hits it may have to be quicker too.", "min": 0.3, "max": 3, "step": 0.1, "value": 0.9},
   {"key": "feed", "label": "Ball comes to you", "hint": "How much the bot plays the ball to where you hold the paddle, on top of the level. 0 turns it off.", "min": 0, "max": 2, "step": 0.1, "value": 1},
   {"key": "pointer", "label": "Pointer reach", "hint": "In the menu and the arcade games: how far the pointer goes when you turn the phone. Higher needs smaller turns.", "min": 0.5, "max": 2, "step": 0.1, "value": 1},
-  {"key": "bowl", "label": "Bowling: swing", "hint": "How hard an arm swing has to be to roll the ball. Lower it if your swings are not seen or the ball is slow, raise it if the ball goes when you did not mean it to.", "min": 0.4, "max": 2, "step": 0.1, "value": 1}
+  {"key": "bowl", "label": "Bowling: swing", "hint": "How hard an arm swing has to be to roll the ball. Lower it if your swings are not seen or the ball is slow, raise it if the ball goes when you did not mean it to.", "min": 0.4, "max": 2, "step": 0.1, "value": 1},
+  {"key": "jog", "label": "Splash Run: jog", "hint": "How hard you have to jog on the spot for the runner to run. Lower it if the runner stops while you are jogging, raise it if she runs while you stand still.", "min": 0.4, "max": 2, "step": 0.1, "value": 1},
+  {"key": "lean", "label": "Splash Run: lean", "hint": "Degrees you have to lean, or tilt the phone, to dodge at full speed in a boss fight. Lower it to lean less.", "min": 10, "max": 40, "step": 1, "value": 20},
+  {"key": "shake", "label": "Splash Run: shake", "hint": "How hard a shake has to be to squirt. Lower it if some of your shakes are not seen, raise it if it squirts by itself.", "min": 0.4, "max": 2, "step": 0.1, "value": 1}
 ]

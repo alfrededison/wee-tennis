@@ -40,7 +40,10 @@
     serveSpeed: 0.9,      // m/s of the flick that tosses the ball, and of a stroke driven at it
     feed: 1.0,            // scales how much the bot plays the ball to where the paddle is held
     pointer: 1.0,         // the menu and the arcade games: how far a turn of the phone moves the pointer
-    bowl: 1.0             // Bowling: scales how hard a swing has to be to roll the ball (lower: softer)
+    bowl: 1.0,            // Bowling: scales how hard a swing has to be to roll the ball (lower: softer)
+    jog: 1.0,             // Splash Run: scales how hard a jog on the spot has to be to run (lower: softer)
+    lean: 20,             // Splash Run: degrees of lean that dodge at full speed in a boss fight
+    shake: 1.0            // Splash Run: scales how hard a shake has to be to squirt (lower: softer)
   };
 
   // Sets one of them, if it is one and the value is a sane number. Returns whether it did.

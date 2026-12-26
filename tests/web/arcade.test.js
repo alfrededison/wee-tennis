@@ -16,7 +16,7 @@ const { quat, FIELD: F } = PS;
 // in GAME:  GAME=gift-catch node --test tests/web/arcade.test.js
 for (const f of fs.readdirSync(path.join(js, 'games')).sort()) {
   if (!f.endsWith('.js') || f === 'tennis.js') continue;
-  if (!process.env.GAME || f === process.env.GAME + '.js') require(path.join(js, 'games', f));
+  if (!process.env.GAME || f === process.env.GAME + '.js' || f.startsWith(process.env.GAME + '-')) require(path.join(js, 'games', f));
 }
 const arcade = PS.GAME_LIST.filter((def) => def.play);
 
