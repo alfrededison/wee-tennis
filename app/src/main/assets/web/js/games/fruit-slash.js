@@ -1,7 +1,8 @@
 // Fruit Slash: fruit is tossed up from behind a market stall in an orchard at sunset, and the
 // pointer is a blade. Swept quickly through a fruit it cuts it in two; several in one sweep are a
 // combo. A fruit that drops back uncut costs a life, and so does cutting a spiked firecracker.
-// A golden star fruit slows everything down for a few seconds.
+// A golden star fruit slows everything in the air down for a few seconds; the stall throws on as
+// briskly as ever, a good handful at once, so that there is something to cut while it lasts.
 //
 // There is no button: only how fast the pointer moves decides whether it cuts, so that a pointer
 // resting on a fruit, or trembling in the hand, cuts nothing.
@@ -23,6 +24,7 @@
   var CHAIN = 0.28;               // fruit cut no further apart than this are one sweep
   var SLOW = 0.4;                 // how fast time goes after a star fruit ...
   var SLOW_FOR = 4.5;             // ... and for how many seconds
+  var TREAT = 3;                  // at least this many fruit in the throw a star fruit brings on
   var REACH = 680;                // the longest sweep the demo's player makes
   var COUNTER = 812;              // the top of the stall's counter: fruit comes up from behind it
 
@@ -533,6 +535,7 @@
     var chain = 0, chainT = 0, chainX = 0, chainY = 0, bestCombo = 0, sliced = 0;
     var blown = false;            // a firecracker went off in this update
     var slow = 0, pace = 1;       // seconds of slow motion left, and how fast time goes now
+    var treat = false;            // a star fruit was cut: the next throw is a good one, and soon
     var buzzIn = 0;
     var drawn = 0, shakeAt = -9, shakeFor = 0.1, shakeBy = 0, flashAt = -9;   // in draw()'s time, which goes on while paused
     var idle = 0;                 // draws since the last update: more than one, and the round stood still
@@ -594,6 +597,8 @@
       if (T > 8) {
         n = 1 + Math.floor(rnd() * Math.min(env.pick(3, 5, 6), 2 + Math.floor(p * env.pick(2, 3, 5))));
       }
+      if (treat) n = Math.max(n, TREAT);
+      treat = false;
       gap = rnd() < 0.5 ? 0.06 : 0.22;
       for (i = 0; i < n; i++) queue.push({ kind: KINDS[Math.floor(rnd() * KINDS.length) % KINDS.length], x: from(), t: i * gap });
       if (T > env.pick(20, 12, 8)) {
@@ -667,6 +672,8 @@
 
       if (it.star) {
         slow = SLOW_FOR;
+        treat = true;
+        tossIn = Math.min(tossIn, 0.3);
         say('Slow motion!', it.x, it.y + it.r + 50, 54, '#fff3a8');
         sound.tone(660, 0.5, 'sine', 0.22, 0, 1320);
       }
@@ -736,7 +743,7 @@
     }
 
     function update(dt, input) {
-      var i, it, px, py, dx = 0, dy = 0, dist = 0, cutting = false, moved = false, wdt, ang, had = sliced;
+      var i, it, px, py, dx = 0, dy = 0, dist = 0, cutting = false, moved = false, wdt, sdt, ang, had = sliced;
       if (round.over || !(dt > 0)) return;
       px = clamp(isFinite(input.px) ? input.px : lastX, 0, W);
       py = clamp(isFinite(input.py) ? input.py : lastY, 0, H);
@@ -787,11 +794,14 @@
       wdt = dt * pace;
       T += wdt;
 
+      // Slow motion is for what is in the air. The stall keeps its own time through it, or the
+      // next throw would come when the slow seconds are over, and they would be spent waiting.
+      sdt = slow > 0 ? dt : wdt;
       starIn -= wdt;
-      tossIn -= wdt;
+      tossIn -= sdt;
       if (tossIn <= 0) volley();
       for (i = queue.length - 1; i >= 0; i--) {
-        queue[i].t -= wdt;
+        queue[i].t -= sdt;
         if (queue[i].t <= 0) {
           launch(queue[i].kind, queue[i].x);
           queue.splice(i, 1);

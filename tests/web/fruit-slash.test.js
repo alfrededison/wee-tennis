@@ -305,6 +305,26 @@ test('a star fruit is worth a lot and slows everything down for a few seconds', 
   assert.ok(Math.abs(pull() - usual) < usual * 0.05, 'time did not pick up again');
 });
 
+test('the stall throws on through the slow motion: a good handful at once, and again before it is over', () => {
+  const hand = start('normal', 29), round = hand.round;
+  round.lives = 1000;
+  const safe = (s) => s.star && ripe(s) && s.x > 200 && s.x < 1400 && round.things().every((o) =>
+    !o.bad || segDist([o.x, o.y], [s.x - s.r - 120, s.y], [s.x + s.r + 120, s.y]) > o.r + 140);
+  const star = hand.wait(safe, 240);
+  assert.ok(star, 'no star fruit came up clear of the firecrackers');
+  hand.cut(star.id);
+  assert.equal(hand.thing(star.id), undefined);
+  // What comes up from here on, and when: the slow motion lasts four and a half seconds.
+  const last = Math.max(0, ...round.things().map((o) => o.id)), came = new Map();
+  for (let i = 0; i < 4 * 60; i++) {
+    hand.hold(DT);
+    for (const o of round.things()) if (o.id > last && fruit(o) && !came.has(o.id)) came.set(o.id, i / 60);
+  }
+  const times = [...came.values()];
+  assert.ok(times.filter((t) => t < 1.5).length >= 3, `fruit came up at ${times.map((t) => t.toFixed(1))}`);
+  assert.ok(times.some((t) => t > 2), `no second throw in the slow motion: ${times.map((t) => t.toFixed(1))}`);
+});
+
 test('the demo plays like a person: it scores, rests between sweeps and leaves the firecrackers alone', () => {
   for (const level of PS.ARCADE_LEVELS) {
     let cut = 0, secs = 0, moves = 0, score = 0;
