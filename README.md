@@ -6,15 +6,15 @@ Android phone is the paddle, the pointer and the button.
 | Game | How it is played |
 | --- | --- |
 | Table Tennis | Swing the phone like a paddle and beat the bot to 11 |
-| Gift Catch | Slide the sack under falling presents; let the coal drop past |
-| Road Racer | Twist the phone to steer through traffic; hold Boost to burn nitro |
-| Saucer Attack | Point to fly the ship, which fires by itself, and shoot down swooping saucers |
-| Balloon Pop | Aim the crosshair, pop rising balloons with darts, spare birds and spiky ones |
-| Fruit Slash | Sweep the pointer fast through tossed fruit; never cut the spiked firecrackers |
-| Sky Glider | Tip the phone up and down to fly through rings and dodge storms |
-| Goalie | Point the gloves at each penalty to save it; let wide ones go |
 | Bowling | Swing your arm as if rolling a ball down the lane: ten frames, strikes and spares |
 | Splash Run | Jog on the spot to run, stand still to stop at fire, spikes and falling rocks, jump the gaps; at each stage's boss lean to dodge and shake to shoot. Endless |
+| Fruit Slash | Sweep the pointer fast through tossed fruit; never cut the spiked firecrackers |
+| Balloon Pop | Aim the crosshair, pop rising balloons with darts, spare birds and spiky ones |
+| Gift Catch | Slide the sack under falling presents; let the coal drop past |
+| Saucer Attack | Point to fly the ship, which fires by itself, and shoot down swooping saucers |
+| Road Racer | Twist the phone to steer through traffic; hold Boost to burn nitro |
+| Sky Glider | Tip the phone up and down to fly through rings and dodge storms |
+| Goalie | Point the gloves at each penalty to save it; let wide ones go |
 
 ## How it works
 
