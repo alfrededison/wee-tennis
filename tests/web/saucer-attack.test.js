@@ -101,20 +101,15 @@ test('the ship eases after the pointer, across the whole width and within the lo
   assert.ok(at.x >= 55 && at.x < 70 && at.y <= 820, JSON.stringify(at));
 });
 
-test('a press fires at once, and holding the button is a steady stream', () => {
+test('the ship fires by itself, in a steady stream, with no button', () => {
   const round = start('normal', 1);
   round.update(DT, inputAt(800, 600));
-  assert.equal(round.peek().bolts, 0);
-  round.update(DT, inputAt(800, 600, { fire: true, pressed: true }));
   assert.equal(round.peek().bolts, 1);
-  // Half a second held: about six shots a second, not one a frame.
-  for (let i = 0; i < 30; i++) round.update(DT, inputAt(800, 600, { fire: true }));
+  // Half a second: about six shots a second, not one a frame.
+  for (let i = 0; i < 30; i++) round.update(DT, inputAt(800, 600));
   assert.ok(round.peek().bolts >= 3 && round.peek().bolts <= 4, `${round.peek().bolts} bolts`);
-  // Let go, and no more come.
-  const now = round.peek().bolts;
-  for (let i = 0; i < 6; i++) round.update(DT, inputAt(800, 600));
-  assert.ok(round.peek().bolts <= now);
   assert.equal(round.score, 0, 'shooting at nothing scored');
+  assert.ok(!def.action, 'the phone still shows a button that does nothing');
 });
 
 test('the stream of shots is as quick on a slow screen as on a fast one', () => {
@@ -122,7 +117,7 @@ test('the stream of shots is as quick on a slow screen as on a fast one', () => 
     let shots = 0;
     // 980 Hz is the sound of a shot.
     const round = start('normal', 1, { sound: { tone(freq) { if (freq === 980) shots++; }, noise() {} } });
-    for (let i = 0; i < 5 * fps; i++) round.update(1 / fps, inputAt(800, 600, { fire: true, pressed: i === 0 }));
+    for (let i = 0; i < 5 * fps; i++) round.update(1 / fps, inputAt(800, 600));
     // One every 0.17 s: 29.4 in five seconds, whatever the frames are.
     assert.ok(shots >= 29 && shots <= 30, `${shots} shots in 5 s at ${fps} frames a second`);
   }

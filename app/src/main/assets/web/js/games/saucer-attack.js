@@ -345,7 +345,7 @@
     // The most lives a round can hold: Easy starts with the most, and gets none on top of them.
     var mostLives = startLives + pick(0, 2, 2);
     var clock = 0, wave = 0, waveAge = 0, rest = 0.6, queue = [];
-    var cool = 0, owed = false, chain = 0, lastKill = -10, lastBuzz = -10, shake = 0;
+    var cool = 0, chain = 0, lastKill = -10, lastBuzz = -10, shake = 0;
     var ship = { x: W / 2, y: 666, vx: 0, tilt: 0, safe: 0, shield: false, guns: 1, gunsFor: 0, muzzle: 0 };
     var bolts = [], saucers = [], bombs = [], drops = [], sparks = [], rings = [], floats = [];
     var mother = null, motherDue = -1, notice = null;
@@ -790,15 +790,13 @@
         if (ship.gunsFor <= 0) ship.guns = 1;
       }
 
-      // Holding the button is a steady stream; a press after a pause fires at once, and a quick
-      // tap between two shots is still owed its bolt. A shot in a stream counts from when it was
-      // due, not from the frame that fired it, so a slow screen fires as often as a fast one.
+      // The ship fires by itself, a steady stream: there is never a moment not to. A shot counts
+      // from when it was due, not from the frame that fired it, so a slow screen fires as often as
+      // a fast one.
       cool -= dt;
-      if (input.pressed) owed = true;
-      if ((input.fire || owed) && cool <= 0) {
+      if (cool <= 0) {
         fire();
         cool = cool < -dt ? FIRE_EVERY : cool + FIRE_EVERY;
-        owed = false;
       }
 
       // The wave: its saucers come in as their turn comes, and when all are gone the next is due.
@@ -1222,9 +1220,8 @@
     id: 'saucer-attack',
     title: 'Saucer Attack',
     blurb: 'Shoot down the saucers as they swoop, and dodge their bombs.',
-    controls: 'Point to fly the ship, hold FIRE to shoot',
-    keys: 'The mouse flies the ship, Space or the mouse button fires',
-    action: 'Fire',
+    controls: 'Point to fly the ship: it fires by itself',
+    keys: 'The mouse flies the ship: it fires by itself',
     art: art,
     play: play
   });
