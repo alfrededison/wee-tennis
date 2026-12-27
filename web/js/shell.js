@@ -14,7 +14,8 @@
 // Page -> phone:  {t:'games', v: [{id, title}]}   the games there are, on connecting
 //                 {t:'state', game, phase, paused, ...}   whenever it changes. game: the id of the
 //                   game that is on, or 'menu'. The rest is the game's:
-//                   table tennis: you, bot, server, level, winner,
+//                   table tennis: you, bot, server, level, winner, as the player of that phone has it,
+//                     rival: the other player's name, when it is not the bot
 //                     cal: the calibration position being waited for (0..), or -1
 //                     test: the range test spot being waited for (0..), or -1
 //                   an arcade game: title, score and sub (texts), level, hint (how to play),
@@ -36,8 +37,8 @@
 //   ctx.params                     the address's ?query
 //   ctx.controller, ctx.sound      PS.Controller, fed every motion sample; PS.Sound. The controller is
 //                                  the leading player's: another one when the lead changes hands
-//   ctx.duo()                      the two players, when two phones are here; else null. Of each:
-//                                  controller, input, connected(), ready() (and aimed)
+//   ctx.duo()                      the two players, when two phones are here and give their motion; else
+//                                  null. Of each: slot, controller, input, connected(), ready() (and aimed)
 //   ctx.room, ctx.comeBack         phones come in by a room code; what to tell a player whose phone has gone
 //   ctx.mode()                     who is playing: null (nobody yet), 'phone', 'keys' or 'auto'
 //   ctx.phoneActive()              ... a phone, and its motion is arriving;  phoneReady(): and aimed
@@ -46,7 +47,7 @@
 //   ctx.begin(), ctx.end()         around drawing in the 1600 x 900 field (games.js)
 //   ctx.hud                        setText(id, text), setFlag(id, key, on, apply), toggleClass, setHidden
 //   ctx.store                      get(key), set(key, text): kept by this browser
-//   ctx.useCalibration(raw), ctx.launch(id, byHand), ctx.menu()
+//   ctx.useCalibration(raw, player), ctx.launch(id, byHand), ctx.menu()
 //   -> { frame(dt, now),           update and draw
 //        banner(now) -> {title, sub, small} or null,  footer(now) -> text,
 //        state(player) -> for that player's phone,  duo: two are playing it,
@@ -105,7 +106,9 @@
       tunes: {},                  // its settings
       lastState: '',              // what it was last told
       connected: function () { return controller.connected(performance.now()); },
-      ready: function () { return this.here && this.connected() && controller.aimed; }
+      // A phone that was put away may stay linked for a while, but gives no motion.
+      present: function () { return this.here && this.connected(); },
+      ready: function () { return this.present() && controller.aimed; }
     };
   }
   var players = PS.openRoom ? [makePlayer(0), makePlayer(1)] : [makePlayer(0)];
@@ -232,6 +235,7 @@
   function onCommand(m, player) {
     var now = performance.now();
     if (m.c === 'app') {
+      if (room) return;           // it was not from a phone that this page came
       // The app has got a newer page since this one was loaded: change to that.
       if (appId !== null && m.v !== appId) location.reload();
       appId = m.v;
@@ -254,8 +258,8 @@
       else if (m.c === 'cal') m.changed = useCalibration(m.v, player);
       // A new round takes in whoever is here: the second player who has come since the last one
       // began, or the one who is left of two.
-      if (m.c === 'restart' && player !== lead && (!lead.here || (current && PS.GAMES[current].duo && !active.duo))) {
-        if (!lead.here) {
+      if (m.c === 'restart' && player !== lead && current && (!lead.present() || (PS.GAMES[current].duo && !active.duo))) {
+        if (!lead.present()) {
           setLead(player);
           show(current);              // with the lead the phone it is played with is another
           return;
@@ -372,6 +376,8 @@
     if (active.onMouseMove) active.onMouseMove(e);
   }
   function pointerDown(e) {
+    // The two buttons for a touch screen are not in the game that is behind them.
+    if (e.target && e.target.closest && e.target.closest('#touch')) return;
     mouse.down = true;
     if (!phoneActive()) lead.pressed = 'mouse';
     var at = toField(e);
@@ -529,7 +535,7 @@
     canvas: canvas, g: g, params: params, controller: lead.controller, sound: sound, input: lead.input,
     room: null, comeBack: '',
     solo: !!PS.solo,              // this very phone is all there is: nobody is waited for
-    duo: function () { return mode === 'phone' && players.length > 1 && players[0].here && players[1].here ? players : null; },
+    duo: function () { return mode === 'phone' && players.length > 1 && players[0].present() && players[1].present() ? players : null; },
     players: function () { return players; },
     mode: function () { return mode; },
     phoneActive: phoneActive, phoneReady: phoneReady,

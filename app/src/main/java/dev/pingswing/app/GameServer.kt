@@ -28,7 +28,7 @@ class GameServer(
     private val ports: IntRange,
     private val loadFile: (String) -> ByteArray?,
     private val listener: Listener,
-) {
+) : Link {
     /** Called on the server's own threads. */
     interface Listener {
         fun onStarted(port: Int)
@@ -55,7 +55,7 @@ class GameServer(
         threads.execute(::acceptLoop)
     }
 
-    fun stop() {
+    override fun stop() {
         stopped = true
         serverSocket?.closeQuietly()
         displays.forEach { it.close() }
@@ -67,7 +67,7 @@ class GameServer(
      * last second's wait for a link that has stalled, and then go out together: a jump is a quarter
      * of a second of samples, and is not seen in the first and the last of them.
      */
-    fun broadcast(text: String, droppable: Boolean = false) {
+    override fun broadcast(text: String, droppable: Boolean) {
         if (displays.isEmpty()) return
         val frame = WebSocketCodec.text(text)
         displays.forEach { it.send(frame, droppable) }

@@ -7,8 +7,12 @@
   var HALF_L = T.L / 2, HALF_W = T.W / 2;
   var DEG = Math.PI / 180;
 
-  function Renderer(canvas) {
+  // half: 0 or 1 to draw on the left or the right half of the canvas only, for two who play each other:
+  // each sees the table from their own end. look: the colours of the one at the near end and the far one.
+  function Renderer(canvas, half, look) {
     this.canvas = canvas;
+    this.half = half === undefined ? -1 : half;
+    this.look = look || { near: '#e2483d', far: '#2f6fe0', light: '#ff6b5e' };
     this.g = canvas.getContext('2d');
     this.cam = [0, 1.55, 3.35];
     var pitch = 0.225;                     // looking slightly down at the table
@@ -23,9 +27,14 @@
     var w = Math.max(320, root.innerWidth || 1280), h = Math.max(200, root.innerHeight || 720);
     // Never render more than 1920 pixels wide: plenty for a TV, and cheap enough for one.
     var scale = Math.min(Math.min(root.devicePixelRatio || 1, 2), 1920 / w);
+    this.left = 0;
     this.canvas.width = this.w = Math.round(w * scale);
     this.canvas.height = this.h = Math.round(h * scale);
-    this.f = Math.min((this.h / 2) / Math.tan(21 * DEG), (this.w / 2) / Math.tan(33 * DEG));
+    if (this.half >= 0) {
+      this.left = this.half * Math.floor(this.w / 2);
+      this.w = Math.floor(this.w / 2);
+    }
+    this.f = Math.min((this.h / 2) / Math.tan(21 * DEG), (this.w / 2) / Math.tan((this.half < 0 ? 33 : 26) * DEG));
     this.cx = this.w / 2; this.cy = this.h / 2;
   };
 
@@ -84,13 +93,25 @@
   // player's paddle. In a range test, {at: the spot to take the paddle to, hold, target: true};
   // that is drawn as well as the paddle.
   Renderer.prototype.draw = function (game, now, guide) {
-    var self = this;
+    if (this.half < 0) { this._scene(game, now, guide); return; }
+    var g = this.g;
+    g.save();
+    g.beginPath();
+    g.rect(this.left, 0, this.w, this.h);
+    g.clip();
+    g.translate(this.left, 0);
+    this._scene(game, now, guide);
+    g.restore();
+  };
+
+  Renderer.prototype._scene = function (game, now, guide) {
+    var self = this, far = game.rival ? opponent(game.rival) : botOf(game.ai);
     this._hall();
     this._table();
     this._marks(now);
 
     var items = [
-      { z: game.ai.z - 0.5, draw: function () { self._bot(game, now); } },
+      { z: far.at[2] - 0.5, draw: function () { self._bot(far, game.ball.p, now); } },
       { z: game.ball.p[2], draw: function () { self._ball(game); } },
       { z: 0, draw: function () { self._net(); } }
     ];
@@ -101,6 +122,19 @@
     for (var i = 0; i < items.length; i++) items[i].draw();
     this._flashes(now);
   };
+
+  // Who stands at the far end: where the paddle is and how it is turned, and where the body is.
+  function botOf(ai) {
+    return {
+      at: [ai.x, ai.y, ai.z], x: ai.x * 0.82,
+      q: quat.mul(quat.fromAxisAngle([0, 1, 0], Math.sin(ai.swing * Math.PI) * 0.9), quat.fromAxisAngle([0, 0, 1], -0.55))
+    };
+  }
+  var TURNED = quat.fromAxisAngle([0, 1, 0], Math.PI);
+  // Another person: the paddle goes where theirs does, the body keeps to where they hold it.
+  function opponent(hand) {
+    return { person: true, at: PS.flip(hand.pos), x: -hand.home[0] * 0.82, q: quat.mul(TURNED, hand.q) };
+  }
 
   Renderer.prototype._hall = function () {
     var g = this.g, w = this.w, h = this.h;
@@ -308,7 +342,7 @@
   Renderer.prototype._playerPaddle = function (game) {
     var pl = game.player, p = pl.pos;
     this._shadow(p, 'rgba(0,0,0,0.28)');
-    this._paddle(p, pl.q, 1.25, '#e2483d', '#23262e', 0.78);   // the ball stays visible through it
+    this._paddle(p, pl.q, 1.25, this.look.near, '#23262e', 0.78);   // the ball stays visible through it
   };
 
   // The spot being calibrated: the paddle as the phone is turned, in a ring that fills as the
@@ -324,7 +358,7 @@
       g.fillStyle = 'rgba(141,240,176,0.16)';
       g.fill();
     } else {
-      this._paddle(guide.at, guide.q, 1.25, '#e2483d', '#23262e', 0.9);
+      this._paddle(guide.at, guide.q, 1.25, this.look.near, '#23262e', 0.9);
     }
     g.lineWidth = Math.max(3, 0.02 * c[2]);
     g.beginPath();
@@ -339,10 +373,10 @@
     }
   };
 
-  Renderer.prototype._bot = function (game, now) {
-    var g = this.g, ai = game.ai, ball = game.ball.p;
+  Renderer.prototype._bot = function (far, ball, now) {
+    var g = this.g;
     var bob = Math.sin(now / 420) * 0.02;
-    var body = [ai.x * 0.82, T.H + 0.60 + bob, ai.z - 0.5];
+    var body = [far.x, T.H + 0.60 + bob, Math.min(far.at[2] - 0.5, -HALF_L - 0.7)];
     var r = 0.21;
     var c = this.project(body), s = c[2];
 
@@ -360,7 +394,7 @@
     g.fill();
 
     // Arm to the paddle.
-    var hand = [ai.x, ai.y, ai.z];
+    var hand = far.at;
     var hp = this.project(hand);
     g.strokeStyle = '#7f93bd';
     g.lineWidth = Math.max(2, 0.035 * s);
@@ -376,7 +410,7 @@
     g.lineWidth = Math.max(1.5, 0.014 * s);
     g.beginPath(); g.moveTo(c[0], c[1] - r * 0.9 * s); g.lineTo(c[0], c[1] - r * 1.45 * s); g.stroke();
     g.beginPath(); g.arc(c[0], c[1] - r * 1.5 * s, Math.max(2, 0.03 * s), 0, Math.PI * 2);
-    g.fillStyle = '#ff6b5e'; g.fill();
+    g.fillStyle = this.look.light; g.fill();
 
     var shade = g.createRadialGradient(c[0] - r * 0.35 * s, c[1] - r * 0.45 * s, r * 0.1 * s, c[0], c[1], r * s);
     shade.addColorStop(0, '#ffffff');
@@ -399,9 +433,7 @@
     g.beginPath(); g.arc(c[0] - r * 0.3 * s + look, vy + vh / 2, vh * 0.24, 0, Math.PI * 2); g.fill();
     g.beginPath(); g.arc(c[0] + r * 0.3 * s + look, vy + vh / 2, vh * 0.24, 0, Math.PI * 2); g.fill();
 
-    var q = quat.mul(quat.fromAxisAngle([0, 1, 0], Math.sin(ai.swing * Math.PI) * 0.9),
-      quat.fromAxisAngle([0, 0, 1], -0.55));
-    this._paddle(hand, q, 1.15, '#2f6fe0', '#23262e', 1);
+    this._paddle(hand, far.q, 1.15, this.look.far, far.person ? this.look.far : '#23262e', 1);
   };
 
   PS.Renderer = Renderer;

@@ -52,7 +52,9 @@ val dist = tasks.register<Copy>("dist") {
 tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(dist) }
 
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")                    // gets the games from the web site (PageStore)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")                    // the games (PageStore), and the link to a room (RoomLink)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")          // scans the room's QR code
+    implementation("androidx.core:core:1.16.0")        // the scanner crashes without it, and does not bring it along
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.json:json:20240303")       // the real one: android.jar's is a stub

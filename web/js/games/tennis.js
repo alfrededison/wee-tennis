@@ -1,5 +1,6 @@
 // Table tennis, as one of the library's games: the match, its HUD, calibrating and the range
-// test. The shell (shell.js) owns the link to the phone and passes on what this needs of it.
+// test. With two phones here the two play each other, each seeing the table from their own end on
+// half of the screen; else it is against the bot. The shell (shell.js) owns the link to the phone and passes on what this needs of it.
 //
 // From the phone it takes  {t:'cmd', c:'pause'|'restart'|'level'|'recenter', v?}
 //                          {t:'cmd', c:'calibrate'}   start calibrating, or stop if under way
@@ -45,17 +46,22 @@
     }
   };
 
+  // Two people: how the point was lost, after the name of the one who lost it.
+  var LOST_BY = {
+    net: 'found the net', long: 'hit it long', wide: 'hit it wide', short: 'hit it too short', fault: 'served a fault',
+    miss: 'did not get to it', double: 'did not get to it'
+  };
+  var SIDES = ['player', 'ai'];       // the sides of the table the first and the second player have in PS.Game
+  function playerName(i) { return 'Player ' + (i + 1); }
+
   function create(ctx) {
     var send = ctx.send;
     var setText = ctx.hud.setText, setFlag = ctx.hud.setFlag;
     var toggleClass = ctx.hud.toggleClass, setHidden = ctx.hud.setHidden;
 
-    // The level is the one the player last chose, in this game or another (PS.Arcade.level).
-    var game = new PS.Game({ level: PS.LEVELS[PS.Arcade.level] ? PS.Arcade.level : 'normal' });
-    var controller = ctx.controller;
+    var game, duo, seats, renderers;     // see begin()
     var keys = new PS.KeyInput();
     var auto = new PS.AutoPlayer();
-    var renderer = new PS.Renderer(ctx.canvas);
     var sound = ctx.sound;
     var press = ctx.solo ? 'Tap' : 'Press Space';
 
@@ -65,10 +71,41 @@
     var heldUp = false;             // the match was paused because the phone went quiet, or is calibrating or being tested
     var calibrator = null;          // a calibration under way (PS.Calibrator)
     var rangeTest = null;           // a range test under way (PS.RangeTest)
+    var busy = 0;                   // the seat of whoever is doing one of these
     var calibratedAt = -Infinity;   // when the last of either ended, with the arm wherever that left it
     var notice = null, noticeUntil = 0;   // [title, sub] shown over the game for a moment
     var powerAt = -Infinity;
     var restartAt = 0;
+
+    // Sets the table for whoever is here: `duo` is the two players (ctx.duo()), or null for one against the
+    // bot. A seat is a player's place in the game: its controller, and the player to send to (the
+    // leading one, where that is left out).
+    function begin() {
+      duo = ctx.duo ? ctx.duo() : null;
+      calibrator = rangeTest = null;
+      busy = 0;
+      heldUp = false;
+      // The level is the one the player last chose, in this game or another (PS.Arcade.level).
+      game = new PS.Game({ level: PS.LEVELS[PS.Arcade.level] ? PS.Arcade.level : 'normal', versus: !!duo });
+      seats = duo ? duo.map(function (player) { return { controller: player.controller, player: player }; })
+        : [{ controller: ctx.controller, player: undefined }];
+      renderers = duo ? duo.map(function (player, i) {
+        var mine = PS.PLAYER_COLOURS[i], theirs = PS.PLAYER_COLOURS[1 - i];
+        return new PS.Renderer(ctx.canvas, i, { near: mine, far: theirs, light: theirs });
+      }) : [new PS.Renderer(ctx.canvas)];
+      setText('name-you', duo ? 'PLAYER 1' : 'YOU');
+      setText('name-bot', duo ? 'PLAYER 2' : 'BOT');
+      setFlag('scoreboard', 'duo', !!duo, toggleClass('duo'));
+      hook.game = game;
+      hook.renderer = renderers[0];
+    }
+
+    function seatOf(player) { return duo ? duo.indexOf(player) : 0; }
+    function seatReady(i, now) {
+      return duo ? duo[i].ready() : seats[i].controller.connected(now) && seats[i].controller.aimed;
+    }
+    // Before what the screen says to one of two.
+    function whose(i) { return duo ? playerName(i) + ' \u00b7 ' : ''; }
 
     function setLevel(key) {
       game.setLevel(key);
@@ -109,8 +146,8 @@
         showNotice('Calibration failed', 'The positions all looked the same to the phone. Try again with bigger moves', 5000);
         return;
       }
-      ctx.useCalibration(cal);
-      send({ t: 'cal', v: cal });
+      ctx.useCalibration(cal, seats[busy].player);
+      send({ t: 'cal', v: cal }, seats[busy].player);
       var parts = [];
       function cm(d) { return Math.round(d * 100) + ' cm '; }
       if (t.side !== null) parts.push(cm(t.side) + 'side to side');
@@ -122,8 +159,9 @@
     }
 
     // The shell has already given the sample to the controller.
-    function onMotion(m) {
-      if (!calibrator) return;
+    function onMotion(m, now, player) {
+      if (!calibrator || seatOf(player) !== busy) return;
+      var controller = seats[busy].controller;
       var took = calibrator.sample(m.ts, controller.tip, controller.felt, controller.speed,
         controller.steady && controller.aimed);
       if (took) sound.table();
@@ -137,6 +175,7 @@
 
     function onMode(to) {
       mode = to;
+      if (duo || ctx.duo()) begin();
       if (to === 'phone') {
         // A phone outranks the keyboard and the demo: start over with it.
         game.phase = 'idle';
@@ -146,7 +185,11 @@
       }
     }
 
-    function onCommand(m) {
+    function onCommand(m, now, player) {
+      var who = seatOf(player);
+      if (who < 0) return;
+      var aimed = mode === 'phone' && seats[who].controller.aimed;
+      var other = (calibrator || rangeTest) && who !== busy;      // the other player is at one of these
       if (m.c === 'level') {
         setLevel(m.v);
       } else if (m.c === 'pause') {
@@ -156,46 +199,52 @@
           game.paused = !game.paused; heldUp = false;
         }
       } else if (m.c === 'restart') {
-        if (mode === 'phone' && controller.aimed && !calibrator && !rangeTest) game.startMatch();
+        // One who has come since, or gone, makes it another game.
+        if (!!ctx.duo() !== !!duo) begin();
+        else if (aimed && !calibrator && !rangeTest) game.startMatch();
       } else if (m.c === 'recenter') {
         // The positions taken so far were measured from where the screen used to be.
-        if (calibrator) calibrator = new PS.Calibrator();
+        if (calibrator && !other) calibrator = new PS.Calibrator();
+      } else if (m.c === 'cal') {
+        // Its spots were those of the calibration there was.
+        if (m.changed && rangeTest && !other) { endRangeTest(); showNotice('Range test stopped', 'The calibration changed', RESUME_MS); }
       } else if (m.c === 'calibrate') {
+        if (other) return;
         rangeTest = null;             // a calibration takes the place of a test
         if (calibrator) {
           endCalibration();
           showNotice('Calibration cancelled', '', RESUME_MS);
-        } else if (mode === 'phone' && controller.aimed) {
+        } else if (aimed) {
+          busy = who;
           calibrator = new PS.Calibrator();
           noticeUntil = 0;
         } else {
-          showNotice('Recenter first', 'Point your phone at this screen and tap RECENTER, then calibrate', 4000);
+          showNotice(whose(who) + 'Recenter first', 'Point your phone at this screen and tap RECENTER, then calibrate', 4000);
         }
-      } else if (m.c === 'cal') {
-        // Its spots were those of the calibration there was.
-        if (m.changed && rangeTest) { endRangeTest(); showNotice('Range test stopped', 'The calibration changed', RESUME_MS); }
       } else if (m.c === 'range') {
+        if (other) return;
         if (rangeTest) {
           endRangeTest();
           showNotice('Range test stopped', '', RESUME_MS);
         } else if (calibrator) {
           // One thing at a time: the calibration goes on.
-        } else if (mode === 'phone' && controller.aimed) {
-          rangeTest = new PS.RangeTest(controller.cal, null, controller.pos);
+        } else if (aimed) {
+          busy = who;
+          rangeTest = new PS.RangeTest(seats[who].controller.cal, null, seats[who].controller.pos);
           noticeUntil = 0;
           if (rangeTest.done()) {
             endRangeTest();
             showNotice('Nothing to test', 'The calibration takes the paddle nowhere. Calibrate again', 4000);
           }
         } else {
-          showNotice('Recenter first', 'Point your phone at this screen and tap RECENTER, then test', 4000);
+          showNotice(whose(who) + 'Recenter first', 'Point your phone at this screen and tap RECENTER, then test', 4000);
         }
       }
     }
 
     // ---- keyboard and mouse ----------------------------------------------------------------------
 
-    function phoneActive() { return mode === 'phone' && controller.connected(performance.now()); }
+    function phoneActive() { return mode === 'phone' && (!!duo || ctx.controller.connected(performance.now())); }
 
     // The shell has seen the key first: Enter with nobody playing has already made this a
     // keyboard match (onMode).
@@ -220,7 +269,7 @@
 
     function onMouseMove(e) {
       // The paddle goes where the pointer is, at the depth the paddle waits at.
-      var at = renderer.unproject(e.clientX, e.clientY, keys.z);
+      var at = renderers[0].unproject(e.clientX, e.clientY, keys.z);
       keys.moveTo(at[0], at[1]);
     }
 
@@ -234,7 +283,12 @@
 
     function bannerText(now) {
       if (mode === null) return ['Table Tennis', 'Waiting for your phone\u2026'];
+      if (duo) {
+        var missing = PS.missingBanner(duo);
+        if (missing) return [missing.title, missing.sub];
+      }
       if (mode === 'phone') {
+        var controller = seats[busy].controller;
         if (!controller.connected(now)) return ['Phone disconnected', ctx.comeBack || 'Open the Ping Swing app again to carry on'];
         if (!controller.aimed) return ['Point your phone at this screen', 'then tap RECENTER on the phone'];
         if (calibrator) {
@@ -242,16 +296,17 @@
           var say = step.say + (wait > 0 ? ' \u00b7 ' + wait : ', and hold still');
           // Once the time to get ready is up, a phone that is not pointing is what it is waiting for.
           if (!calibrator.pointing && wait === 0) say = 'Not yet: lay the phone flat and point its top edge at the screen';
-          return ['Calibrate ' + (calibrator.step + 1) + '/' + PS.CAL_STEPS.length + ' \u00b7 ' + step.name, say];
+          return [whose(busy) + 'Calibrate ' + (calibrator.step + 1) + '/' + PS.CAL_STEPS.length + ' \u00b7 ' + step.name, say];
         }
         if (rangeTest) {
           var left = Math.ceil(rangeTest.left());
-          return ['Range test ' + (rangeTest.index + 1) + '/' + rangeTest.total,
+          return [whose(busy) + 'Range test ' + (rangeTest.index + 1) + '/' + rangeTest.total,
             'Take the paddle into the ring and hold it there' + (left <= 3 ? ' \u00b7 ' + left : '')];
         }
       }
       if (now < noticeUntil) return notice;
       if (game.paused) return ['Paused', mode === 'phone' ? 'Tap RESUME on the phone' : 'Press P to carry on'];
+      if (duo) return duoText();
       if (game.phase === 'serve') {
         if (game.server !== 'player') return ['Bot to serve', ''];
         if (game.toss) return ['Now hit it', mode === 'keys' ? press + ' as the ball comes down' : 'Swing as the ball comes down'];
@@ -264,6 +319,24 @@
         return [game.winner === 'player' ? 'You win!' : 'The bot wins',
           game.score.player + ' \u2013 ' + game.score.ai + '  \u00b7  ' +
           (mode === 'phone' ? 'Tap NEW GAME on the phone' : (ctx.solo ? 'Tap to play again' : 'Press Enter to play again'))];
+      }
+      return null;
+    }
+
+    // How a match between two people stands.
+    function duoText() {
+      var point = game.lastPoint;
+      if (game.phase === 'serve') {
+        var server = playerName(SIDES.indexOf(game.server));
+        return game.toss ? [server + ': now hit it', 'Swing as the ball comes down'] : [server + ' to serve', 'Flick the phone to toss the ball'];
+      }
+      if (game.phase === 'point' && point) {
+        return ['Point for ' + playerName(SIDES.indexOf(point.winner)),
+          playerName(1 - SIDES.indexOf(point.winner)) + ' ' + LOST_BY[point.reason]];
+      }
+      if (game.phase === 'over') {
+        return [playerName(SIDES.indexOf(game.winner)) + ' wins!',
+          game.score.player + ' \u2013 ' + game.score.ai + '  \u00b7  Tap NEW GAME for a rematch'];
       }
       return null;
     }
@@ -295,63 +368,76 @@
       setFlag('power', 'hidden', now - powerAt > 1600, setHidden);
     }
 
-    function state() {
+    // As the player of that phone has it: `you` are they, whichever side of the table is theirs.
+    function state(player) {
+      var i = Math.max(0, seatOf(player)), side = SIDES[i];
+      function mine(who) { return who && (who === side ? 'player' : 'ai'); }
       return {
-        phase: game.phase, you: game.score.player, bot: game.score.ai,
-        server: game.server, level: game.levelKey, paused: game.paused, winner: game.winner,
-        cal: calibrator ? calibrator.step : -1, test: rangeTest ? rangeTest.index : -1
+        phase: game.phase, you: game.score[side], bot: game.score[SIDES[1 - i]],
+        server: mine(game.server), level: game.levelKey, paused: game.paused, winner: mine(game.winner),
+        cal: calibrator && busy === i ? calibrator.step : -1, test: rangeTest && busy === i ? rangeTest.index : -1,
+        rival: duo ? playerName(1 - i) : undefined
       };
     }
 
     // ---- loop ----------------------------------------------------------------------------------
 
+    // Each of the renderers has the table from its own player's end.
+    function onTable(p, i) { return i ? PS.flip(p) : p; }
+
     function drainEvents(now) {
-      var ev = game.events, i, e;
-      for (i = 0; i < ev.length; i++) {
-        e = ev[i];
+      var ev = game.events, i;
+      function each(e) {
+        var who = SIDES.indexOf(e.who), won = !!duo || e.winner === 'player';
         if (e.type === 'paddle') {
           sound.paddle(e.power);
-          renderer.addFlash(e.p, now);
-          if (e.who === 'player') {
+          renderers.forEach(function (renderer, i) { renderer.addFlash(onTable(e.p, i), now); });
+          if (who === 0 && !duo) {
             powerAt = now;
             $('power-fill').style.height = Math.round(e.power * 100) + '%';
-            if (mode === 'phone') send({ t: 'hit', p: Math.round(e.power * 100) / 100 });
           }
+          if (mode === 'phone' && seats[who]) send({ t: 'hit', p: Math.round(e.power * 100) / 100 }, seats[who].player);
         } else if (e.type === 'bounce') {
           sound.table();
-          renderer.addMark(e.x, e.z, now);
+          renderers.forEach(function (renderer, i) {
+            var at = onTable([e.x, 0, e.z], i);
+            renderer.addMark(at[0], at[2], now);
+          });
         } else if (e.type === 'net') {
           sound.net();
         } else if (e.type === 'point') {
-          sound.point(e.winner === 'player');
-          if (mode === 'phone') send({ t: 'point', won: e.winner === 'player' });
+          sound.point(won);
+          if (mode === 'phone') seats.forEach(function (seat, i) { send({ t: 'point', won: e.winner === SIDES[i] }, seat.player); });
         } else if (e.type === 'over') {
-          sound.over(e.winner === 'player');
+          sound.over(won);
           restartAt = now + 4000;
         }
       }
+      for (i = 0; i < ev.length; i++) each(ev[i]);
       ev.length = 0;
     }
 
     function frame(dt, now) {
-      var control = null, guide = null;
+      var controls = [null, null], guides = [null, null];
       if (mode === 'phone') {
-        // The phone can play once its motion is arriving and it has been aimed with Recenter (it
-        // asks for a new aim whenever its app has been in the background).
-        var ready = controller.connected(now) && controller.aimed;
-        if (calibrator && !ready) endCalibration();
-        if (rangeTest && !ready) endRangeTest();
+        // A phone can play once its motion is arriving and it has been aimed with Recenter (it
+        // asks for a new aim whenever its app has been in the background). Of two, both have to.
+        var ready = seats.every(function (seat, i) { return seatReady(i, now); });
+        if (calibrator && !seatReady(busy, now)) endCalibration();
+        if (rangeTest && !seatReady(busy, now)) endRangeTest();
         // While calibrating, the paddle is shown on the spot being calibrated instead (the guide).
-        if (calibrator) guide = { at: calibrator.current().at, q: controller.q, hold: calibrator.progress() };
+        if (calibrator) guides[busy] = { at: calibrator.current().at, q: seats[busy].controller.q, hold: calibrator.progress() };
         // The paddle follows the phone whenever its motion is arriving, aimed or not.
-        control = controller.connected(now) && !calibrator ? controller.control(now) : null;
+        seats.forEach(function (seat, i) {
+          if (seat.controller.connected(now) && !(calibrator && i === busy)) controls[i] = seat.controller.control(now);
+        });
         // In a range test the paddle is the player's own, and the spot to take it to is shown too.
         if (rangeTest) {
-          var went = rangeTest.update(dt, control && control.pos);
-          if (went === 'reached') { sound.table(); send({ t: 'hit', p: 0.3 }); }
+          var went = rangeTest.update(dt, controls[busy] && controls[busy].pos);
+          if (went === 'reached') { sound.table(); send({ t: 'hit', p: 0.3 }, seats[busy].player); }
           else if (went === 'missed') sound.net();
           if (rangeTest.done()) finishRangeTest();
-          else guide = { at: rangeTest.target, hold: rangeTest.progress(), target: true };
+          else guides[busy] = { at: rangeTest.target, hold: rangeTest.progress(), target: true };
         }
         // After a calibration or a test the match waits a moment more, for the hand to come back to ready.
         var playing = ready && !calibrator && !rangeTest && now - calibratedAt >= RESUME_MS;
@@ -360,16 +446,24 @@
         if (!playing && !game.paused && game.phase !== 'idle' && game.phase !== 'over') { game.paused = true; heldUp = true; }
         else if (playing && heldUp) { game.paused = false; heldUp = false; }
       } else if (mode === 'keys') {
-        control = keys.control(now);
+        controls[0] = keys.control(now);
       } else if (mode === 'auto') {
         if (game.phase === 'idle' || (game.phase === 'over' && now >= restartAt)) game.startMatch();
-        control = auto.control(game);
+        controls[0] = auto.control(game);
       }
 
-      game.update(dt, control);
+      game.update(dt, controls[0], controls[1]);
       drainEvents(now);
-      renderer.draw(game, now, guide);
+      renderers.forEach(function (renderer, i) { renderer.draw(game.seenBy(SIDES[i]), now, guides[i]); });
+      if (duo) divide();
       updateHud(now);
+    }
+
+    // The line between the two halves of the screen.
+    function divide() {
+      var g = ctx.g, w = ctx.canvas.width, h = ctx.canvas.height;
+      g.fillStyle = '#060a18';
+      g.fillRect(Math.floor(w / 2) - 3, 0, 6, h);
     }
 
     function destroy() {
@@ -377,24 +471,24 @@
       setFlag('power', 'hidden', true, setHidden);
     }
 
+    // For the scenarios in tests/e2e.
+    var hook = window.pingSwing = window.pingSwing || {};
+    begin();
     setFlag('scoreboard', 'hidden', false, setHidden);
     // Chosen from the menu with the mouse or the keyboard: that is how it is played.
     if (mode === 'keys') game.startMatch();
 
-    // For the scenarios in tests/e2e.
-    var hook = window.pingSwing = window.pingSwing || {};
-    hook.game = game;
     hook.keys = keys;
-    hook.renderer = renderer;
     hook.calibrating = function () { return calibrator ? calibrator.step : -1; };
     hook.rangeTest = function () { return rangeTest; };
 
     return {
+      get duo() { return duo; },
       frame: frame, banner: banner, footer: footer, state: state, destroy: destroy,
       onMotion: onMotion, onMode: onMode, onCommand: onCommand,
       onKey: onKey, onMouseMove: onMouseMove, onMouseDown: onMouseDown,
       ended: function () { return game.phase === 'over'; },
-      resize: function () { renderer.resize(); }
+      resize: function () { renderers.forEach(function (renderer) { renderer.resize(); }); }
     };
   }
 
@@ -476,6 +570,7 @@
   PS.registerGame({
     id: 'tennis',
     title: 'Table Tennis',
+    duo: 'versus',
     blurb: 'Swing the phone like a paddle and beat the bot to 11',
     art: art,
     create: create

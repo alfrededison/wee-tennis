@@ -21,9 +21,9 @@
 //   countIn   seconds a round counts in for (3 when left out): longer where the phone has to be
 //             taken up another way first
 //   duo       how two players, each with a phone, play it against each other; left out, it is for one.
-//             Each has a round of their own, and the higher score wins:
-//             'split'   both at once, side by side
-//             'turns'   one after the other; the round's turns() says when
+//             'split'   each has a round of their own, both at once and side by side; the higher score wins
+//             'turns'   the same, one after the other; the round's turns() says when
+//             'versus'  in one game with each other: for a create(ctx) of the game's own, which sees to it
 //
 // An arcade round is played and drawn in a field of PS.FIELD.W x PS.FIELD.H units (16:9, x to the
 // right, y down, the origin top left), which the host fits to the screen. `play(env)` returns
@@ -259,14 +259,8 @@
   // Whoever is playing can play now: a phone has to be there and aimed. Of two, both have to.
   Arcade.prototype._ready = function () {
     var mode = this.ctx.mode();
-    if (this.duo) return this._missing() < 0;
+    if (this.duo) return this.duo.every(function (player) { return player.ready(); });
     return mode === 'keys' || mode === 'auto' || (mode === 'phone' && this.ctx.phoneReady());
-  };
-
-  // The first of the two players whose phone is not ready to play, or -1.
-  Arcade.prototype._missing = function () {
-    for (var i = 0; i < this.duo.length; i++) if (!this.duo[i].ready()) return i;
-    return -1;
   };
 
   // Those who take turns: one more has been taken, and the other is on, unless theirs are all taken.
@@ -375,12 +369,20 @@
     });
   };
 
-  Arcade.prototype._duoBanner = function (now) {
-    var missing = this._missing(), player = 'Player ' + (missing + 1), a = scoreOf(this.rounds[0]), b = scoreOf(this.rounds[1]);
-    if (missing >= 0) {
-      if (!this.duo[missing].connected()) return { title: player + ' has gone', sub: 'Bring the phone back, or tap NEW GAME to play on alone' };
+  // What two players are told while one of their phones cannot play; null when both can.
+  PS.missingBanner = function (duo) {
+    for (var i = 0; i < duo.length; i++) {
+      if (duo[i].ready()) continue;
+      var player = 'Player ' + (i + 1);
+      if (!duo[i].present()) return { title: player + ' has gone', sub: 'Bring the phone back, or tap NEW GAME to play on alone' };
       return { title: player + ': point your phone at this screen', sub: 'then tap RECENTER on the phone' };
     }
+    return null;
+  };
+
+  Arcade.prototype._duoBanner = function (now) {
+    var missing = PS.missingBanner(this.duo), a = scoreOf(this.rounds[0]), b = scoreOf(this.rounds[1]);
+    if (missing) return missing;
     if (this._over()) {
       var winner = this._winner();
       return { title: winner < 0 ? 'A draw!' : 'Player ' + (winner + 1) + ' wins!', sub: a + ' \u2013 ' + b + '  \u00b7  Tap NEW GAME for a rematch' };

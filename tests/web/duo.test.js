@@ -16,7 +16,8 @@ const forTwo = PS.GAME_LIST.filter((def) => def.duo);
 function player() {
   return {
     input: inputAt(800, 450), here: true, controller: { steady: true, aimed: true, q: [0, 0, 0, 1], tip: [0, 0, -1], omega: [0, 0, 0], accel: [0, 0, 0], heading: 0 },
-    connected() { return this.here; }, ready() { return this.here; },
+    quiet: false,
+    connected() { return this.here && !this.quiet; }, present() { return this.connected(); }, ready() { return this.connected(); },
   };
 }
 
@@ -27,7 +28,7 @@ function room() {
   return {
     g: stubContext(), players, input: players[0].input, controller: players[0].controller, sent, buzzed, texts, kept, room: {},
     mode: () => 'phone', phoneActive: () => players[0].here, phoneReady: () => players[0].here,
-    duo: () => (players[0].here && players[1].here ? players : null),
+    duo: () => (players.every((p) => p.present()) ? players : null),
     sound: { tone() {}, noise() {}, over() {} },
     buzz(power, who) { buzzed.push(players.indexOf(who)); },
     send(obj, who) { sent.push([players.indexOf(who), obj]); },
@@ -174,4 +175,14 @@ test('Bowling: a frame each, ten times over', () => {
   assert.ok(host.ended(), 'both games came to an end');
   assert.deepEqual(order, Array.from({ length: 20 }, (_, i) => i % 2));
   for (const round of host.rounds) assert.ok(round.lane().card.over && round.score > 0);
+});
+
+test('a locked phone, still linked but giving no motion, is not taken into a new round', () => {
+  const ctx = room(), host = new PS.Arcade(counter('split'), ctx);
+  const now = run(host, 10);
+  ctx.players[1].quiet = true;
+  run(host, 1, now);
+  assert.match(host.banner(now).title, /Player 2 has gone/);
+  host.onCommand({ c: 'restart' }, now, ctx.players[0]);
+  assert.equal(host.duo, null);
 });

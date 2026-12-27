@@ -9,6 +9,10 @@
 // within reach of the blade, as hard as the blade was moving. What the game does do is have the
 // bot play the ball towards where the player holds the paddle (more on easier levels).
 //
+// Two people can play each other (opts.versus): the second one, the `rival`, then has the bot's side,
+// 'ai', and hands in a `control` of their own. Everything about a hand is in the frame of the one
+// who holds it, who stands at +z and hits towards -z; `_seen` turns the ball's place and speed into it.
+//
 // What happened is reported through `events`, which the caller drains:
 //   {type:'paddle', who, power, p} {type:'bounce', x, z} {type:'net'} {type:'serve', who} {type:'toss'}
 //   {type:'point', winner, reason, hitter} {type:'over', winner}
@@ -45,19 +49,31 @@
 
   function other(who) { return who === 'player' ? 'ai' : 'player'; }
 
+  // A paddle in somebody's hand.
+  // held: someone is controlling the paddle this frame. from: where it was last frame, or null
+  // when it has only just appeared (or jumped) and so cannot have swept through anything.
+  // vel: how fast the hand is moving it; shown: how fast it is moving on screen, turning included.
+  // home: where the paddle has been lately, which is where the ball is played and served to.
+  function newHand(who) {
+    return {
+      who: who,
+      pos: PS.PADDLE_REST.slice(), vel: [0, 0, 0], shown: [0, 0, 0], q: REST_POSE, spin: 0,
+      held: false, from: null, jumps: undefined, home: PS.PADDLE_REST.slice(),
+      gap: null,                    // how far the ball was from the blade a moment ago
+      sinceHit: Infinity,           // seconds since this hand last hit the ball
+      stroke: null                  // a serve stroke under way: its best power so far, the face's yaw then, its age,
+                                    // and whether it was begun while the ball was still too high to hit
+    };
+  }
+
   function Game(opts) {
     opts = opts || {};
     this.rng = opts.rng || Math.random;
     this.levelKey = opts.level || 'normal';
     this.ball = new PS.Ball();
-    // held: someone is controlling the paddle this frame. from: where it was last frame, or null
-    // when it has only just appeared (or jumped) and so cannot have swept through anything.
-    // vel: how fast the hand is moving it; shown: how fast it is moving on screen, turning included.
-    // home: where the paddle has been lately, which is where the ball is played and served to.
-    this.player = {
-      pos: PS.PADDLE_REST.slice(), vel: [0, 0, 0], shown: [0, 0, 0], q: REST_POSE, spin: 0,
-      held: false, from: null, jumps: undefined, home: PS.PADDLE_REST.slice()
-    };
+    this.player = newHand('player');
+    this.rival = opts.versus ? newHand('ai') : null;     // the other person, in the bot's place
+    this.hands = this.rival ? [this.player, this.rival] : [this.player];
     this.ai = { x: 0, y: REST_Y, z: AI_Z, swing: 0, targetX: 0, moveAt: 0 };
     this.score = { player: 0, ai: 0 };
     this.firstServer = 'player';
@@ -70,13 +86,23 @@
     this.lastPoint = null;
     this.events = [];
     this._ev = [];
-    this._gap = null;               // how far the ball was from the blade a moment ago
-    this._sinceHit = Infinity;      // seconds since the player last hit the ball
-    this.toss = null;               // the player's toss under way: {v: m/s up, y: height it left from, at: time}
-    this._stroke = null;            // a serve stroke under way: its best power so far, the face's yaw then, its age,
-                                    // and whether it was begun while the ball was still too high to hit
+    this.toss = null;               // the server's toss under way: {v: m/s up, y: height it left from, at: time}
     this._holdBall();
   }
+
+  // The hand on that side of the table; null for the bot, which has none.
+  Game.prototype.hand = function (who) { return who === 'player' ? this.player : this.rival; };
+
+  // A place or a speed as the holder of a paddle has it, or back from there.
+  Game.prototype._seen = function (hand, v) { return hand.who === 'ai' ? PS.flip(v) : v; };
+
+  // Forgets how the ball and the paddles were going at each other.
+  Game.prototype._letGo = function (strokes) {
+    this.hands.forEach(function (hand) {
+      hand.gap = null;
+      if (strokes) hand.stroke = null;
+    });
+  };
 
   Game.prototype.level = function () { return PS.LEVELS[this.levelKey]; };
 
@@ -99,37 +125,44 @@
     this.aiServeAt = this.time + 1.4;
     this.ball.v = [0, 0, 0]; this.ball.spin = 0; this.ball.floored = false;
     this.ai.targetX = 0; this.ai.moveAt = this.time;
-    this._gap = null;
-    this._stroke = null;
+    this._letGo(true);
     this.toss = null;
     this._holdBall();
     this.events.push({ type: 'serve', who: this.server });
   };
 
-  // Before a serve the ball waits: in the air in front of the player, or at the bot's paddle.
+  // Before a serve the ball waits: in the air in front of who serves, or at the bot's paddle.
   Game.prototype._holdBall = function () {
-    var p = this.ball.p;
-    if (this.server === 'player') {
-      var spot = PS.serveSpot(this.player.home);
+    var p = this.ball.p, hand = this.hand(this.server);
+    if (hand) {
+      var spot = this._seen(hand, PS.serveSpot(hand.home));
       p[0] = spot[0]; p[1] = spot[1]; p[2] = spot[2];
     } else {
       p[0] = this.ai.x; p[1] = CONTACT_Y; p[2] = this.ai.z + 0.1;
     }
   };
 
-  Game.prototype.update = function (dtReal, control) {
-    this._followControl(dtReal, control);
-    if (this.paused) { this.player.from = null; this._gap = null; this._stroke = null; return; }
+  // rivalControl: the other person's, where there is one.
+  Game.prototype.update = function (dtReal, control, rivalControl) {
+    var i;
+    this._followControl(this.player, dtReal, control);
+    if (this.rival) this._followControl(this.rival, dtReal, rivalControl);
+    if (this.paused) {
+      for (i = 0; i < this.hands.length; i++) this.hands[i].from = null;
+      this._letGo(true);
+      return;
+    }
     var dt = dtReal * this.level().timeScale;
     this.time += dt;
     this.ai.swing = Math.max(0, this.ai.swing - dtReal * 4);
 
     if (this.phase === 'serve') {
+      var server = this.hand(this.server);
       this._moveBot(dt);
-      if (this.toss) { this._watchServe(dt, dtReal); return; }
+      if (this.toss) { this._watchServe(server, dt, dtReal); return; }
       this._holdBall();
-      if (this.server === 'player') {
-        if (this.time >= this.serveReadyAt && this._flicked()) this._tossBall();
+      if (server) {
+        if (this.time >= this.serveReadyAt && this._flicked(server)) this._tossBall();
       } else if (this.time >= this.aiServeAt && Math.abs(this.ai.x) < 0.05) {
         this._aiServe();
       }
@@ -151,9 +184,8 @@
     this._moveBot(dt);
   };
 
-  // The player's paddle is wherever the control says, and moves as fast as that changes.
-  Game.prototype._followControl = function (dtReal, control) {
-    var pl = this.player;
+  // A person's paddle is wherever the control says, and moves as fast as that changes.
+  Game.prototype._followControl = function (pl, dtReal, control) {
     if (!control || !control.pos) {
       pl.held = false; pl.from = null; pl.vel = [0, 0, 0]; pl.shown = [0, 0, 0]; pl.spin = 0;
       pl.pos = PS.PADDLE_REST.slice(); pl.q = REST_POSE; pl.home = PS.PADDLE_REST.slice();
@@ -171,8 +203,8 @@
       pl.vel = control.vel ? control.vel.slice() : pl.shown.slice();
       // A stroke is not where the paddle is held: the bot would play its return to where the last
       // one ended, and the player is back at ready by then.
-      this._sinceHit += dtReal;
-      if (!this.toss && this._sinceHit > SWING_OUT) pl.home = v3.lerp(pl.home, next, 1 - Math.exp(-dtReal / HOME_MEMORY));
+      pl.sinceHit += dtReal;
+      if (!this.toss && pl.sinceHit > SWING_OUT) pl.home = v3.lerp(pl.home, next, 1 - Math.exp(-dtReal / HOME_MEMORY));
     } else {
       pl.from = null;
       pl.vel = [0, 0, 0];
@@ -188,15 +220,13 @@
   // A serve takes two actions, as at a real table. First any quick move of the paddle, whichever
   // way it goes, tosses the ball up. Then the ball is hit as it comes down. One that is not hit
   // costs nothing: it goes back to waiting in front of the player.
-  Game.prototype._flicked = function () {
-    var pl = this.player;
+  Game.prototype._flicked = function (pl) {
     return pl.held && !!pl.from && Math.max(v3.len(pl.vel), v3.len(pl.shown)) >= PS.TUNING.serveSpeed;
   };
 
   Game.prototype._tossBall = function () {
     this.toss = { v: TOSS_SPEED, y: this.ball.p[1], at: this.time };
-    this._gap = null;
-    this._stroke = null;
+    this._letGo(true);
     this.events.push({ type: 'toss' });
   };
 
@@ -208,10 +238,9 @@
   // on screen (shown) with hardly any movement of the hand. The player sees the paddle go through
   // the ball either way. Turning counts only if it takes the paddle clearly towards the net: coming
   // back to ready from a reach may lead through the ball too, and is no serve.
-  Game.prototype._drivenAtBall = function () {
-    var pl = this.player;
+  Game.prototype._drivenAtBall = function (pl) {
     if (!pl.held || !pl.from) return false;
-    var rel = v3.sub(this.ball.p, pl.pos), dist = v3.len(rel), near = Math.max(dist, 0.05);
+    var rel = v3.sub(this._seen(pl, this.ball.p), pl.pos), dist = v3.len(rel), near = Math.max(dist, 0.05);
     if (dist < SERVE_REACH && v3.dot(pl.vel, rel) >= PS.TUNING.serveSpeed * near) return true;
     if (-pl.shown[2] < 0.25 * v3.len(pl.shown)) return false;
     var speed = v3.dot(pl.shown, rel) / near;
@@ -220,8 +249,8 @@
 
   // The serve goes once the paddle driven at the ball stops speeding up (or shortly after, if it
   // keeps on), so that it carries the power of the whole stroke and not of its first moment.
-  Game.prototype._watchServe = function (dt, dtReal) {
-    var stroke = this._stroke, toss = this.toss, p = this.ball.p;
+  Game.prototype._watchServe = function (pl, dt, dtReal) {
+    var stroke = pl.stroke, toss = this.toss, p = this.ball.p;
     p[1] += toss.v * dt - TOSS_G * dt * dt / 2;
     toss.v -= TOSS_G * dt;
     if (toss.v > 0) return;                            // still on its way up
@@ -233,47 +262,46 @@
       this._holdBall();
       return;
     }
-    var power = clamp(Math.max(this._hitPower(), -this.player.shown[2] / PS.TUNING.powerSpeed), 0, 1);
+    var power = clamp(Math.max(this._hitPower(pl), -pl.shown[2] / PS.TUNING.powerSpeed), 0, 1);
     var high = p[1] > TOSS_HIGH;
     if (stroke && stroke.early && !high) {
       // The ball has come down to a stroke made while it was still up there.
       stroke.early = false;
-      if (stroke.power < SERVE_WEAK || v3.len(v3.sub(p, this.player.pos)) > SERVE_LEFT) stroke = this._stroke = null;
+      if (stroke.power < SERVE_WEAK || v3.len(v3.sub(this._seen(pl, p), pl.pos)) > SERVE_LEFT) stroke = pl.stroke = null;
     }
     if (!stroke) {
       // Driven at from close by, or met like any other ball; but a paddle merely held there, as
       // the flick for the toss may have left it, serves nothing.
-      var met = this._bladeMeetsBall(1) && Math.max(v3.len(this.player.vel), v3.len(this.player.shown)) >= SERVE_NUDGE;
-      if (this._drivenAtBall() || met) this._stroke = { power: power, yaw: this._faceYaw(), age: 0, early: high };
+      var met = this._bladeMeetsBall(pl, 1) && Math.max(v3.len(pl.vel), v3.len(pl.shown)) >= SERVE_NUDGE;
+      if (this._drivenAtBall(pl) || met) pl.stroke = { power: power, yaw: this._faceYaw(pl), age: 0, early: high };
       return;
     }
     stroke.age += dtReal;
-    if (power > stroke.power) { stroke.power = power; stroke.yaw = this._faceYaw(); }
+    if (power > stroke.power) { stroke.power = power; stroke.yaw = this._faceYaw(pl); }
     // However late the stroke, the ball does not wait for it further down.
     if (down) p[1] = TOSS_FLOOR;
     // Nor is it hit while still high up: a stroke made early keeps its power and its direction
     // until the ball is down.
-    if (down || (!high && (power < stroke.power * 0.9 || stroke.age >= SERVE_WINDUP))) this._playerServe(stroke.power, stroke.yaw);
+    if (down || (!high && (power < stroke.power * 0.9 || stroke.age >= SERVE_WINDUP))) this._playerServe(stroke.power, stroke.yaw, pl);
   };
 
   // True when the ball has just come as near to the blade as it is going to and that is within
   // reach of it (or the ball is right on the blade). However the blade is turned: a real blade
   // met edge-on would miss, but nobody can see their own phone's edge on a TV. `f` is how far
   // through this frame's movement of the paddle to look (1 = where it is now).
-  Game.prototype._bladeMeetsBall = function (f) {
-    var pl = this.player;
-    if (!pl.held || !pl.from) { this._gap = null; return false; }
-    var gap = v3.len(v3.sub(this.ball.p, v3.lerp(pl.from, pl.pos, f)));
-    var was = this._gap;
-    this._gap = gap;
+  Game.prototype._bladeMeetsBall = function (pl, f) {
+    if (!pl.held || !pl.from) { pl.gap = null; return false; }
+    var gap = v3.len(v3.sub(this._seen(pl, this.ball.p), v3.lerp(pl.from, pl.pos, f)));
+    var was = pl.gap;
+    pl.gap = gap;
     if (gap < TOUCHING) return true;
     return was !== null && gap > was && was < PS.TUNING.hitRadius;
   };
 
   // 0..1 from how fast the paddle is going towards the net or the way its face looks; a flick of
   // the wrist counts too, as long as the paddle is not being pulled away.
-  Game.prototype._hitPower = function () {
-    var pl = this.player, face = quat.rotate(pl.q, [0, 0, 1]);
+  Game.prototype._hitPower = function (pl) {
+    var face = quat.rotate(pl.q, [0, 0, 1]);
     if (face[2] > 0) face = v3.scale(face, -1);
     var into = Math.max(-pl.vel[2], v3.dot(pl.vel, face));
     var flick = pl.vel[2] < 0.5 ? (pl.spin - 2.5) / 6 : 0;
@@ -281,19 +309,22 @@
   };
 
   Game.prototype._advance = function (dt) {
-    var steps = Math.max(1, Math.ceil(dt / PS.STEP)), h = dt / steps, ev = this._ev, i, j;
+    var steps = Math.max(1, Math.ceil(dt / PS.STEP)), h = dt / steps, ev = this._ev, i, j, hand;
     for (i = 0; i < steps; i++) {
       ev.length = 0;
       PS.stepBall(this.ball, h, ev);
       for (j = 0; j < ev.length; j++) this._onBallEvent(ev[j]);
       if (this.phase !== 'rally') continue;
-      this._aiCheck();
-      if (!this.playerCanHit()) this._gap = null;
-      else if (this._bladeMeetsBall((i + 1) / steps)) this._playerHit(this._hitPower());
+      if (!this.rival) this._aiCheck();
+      for (j = 0; j < this.hands.length; j++) {
+        hand = this.hands[j];
+        if (!this.canHit(hand.who)) hand.gap = null;
+        else if (this._bladeMeetsBall(hand, (i + 1) / steps)) this._playerHit(this._hitPower(hand), hand);
+      }
       var p = this.ball.p, r = this.rally;
       // Where an unreturned ball dropped below table height says whether it was long or wide.
       if (!r.exit && this.ball.v[1] < 0 && p[1] < T.H) r.exit = [p[0], p[2]];
-      if (Math.abs(p[0]) > 5 || p[2] > 4.5 || p[2] < -6) this._dead();
+      if (Math.abs(p[0]) > 5 || p[2] > 4.5 || p[2] < (this.rival ? -4.5 : -6)) this._dead();
     }
   };
 
@@ -306,43 +337,57 @@
     };
   }
 
-  // The ball is the player's to hit: the bot sent it and it has bounced once on the player's half.
-  Game.prototype.playerCanHit = function () {
+  // The ball is that side's to hit: the other one sent it and it has bounced once on this half.
+  Game.prototype.canHit = function (who) {
     var r = this.rally;
-    return !!r && this.phase === 'rally' && r.lastHitter === 'ai' && r.bounces === 1;
+    return !!r && this.phase === 'rally' && r.lastHitter === other(who) && r.bounces === 1;
+  };
+  Game.prototype.playerCanHit = function () { return this.canHit('player'); };
+
+  // The way the paddle's face looks to the side, in radians to the right.
+  Game.prototype._faceYaw = function (pl) { return PS.aimOf(quat.rotate(pl.q, [0, 0, 1])).yaw; };
+
+  // Nobody can run after a ball in front of a TV. The bot plays to where the paddle is held, as far as
+  // the level's `feed` says; so does a person's shot at another one, from the way it was aimed.
+  // The rest of it stays theirs: how hard it is, and whether it is long, wide or in the net.
+  Game.prototype._assist = function () {
+    return this.rival ? clamp(this.level().feed * PS.TUNING.feed, 0, 1) : 0;
   };
 
   // A serve is hit like any other ball: it goes the way the face looks and as hard as the stroke
-  // was, only by way of the player's own half (PS.playerServe).
-  // The way the paddle's face looks to the side, in radians to the right.
-  Game.prototype._faceYaw = function () { return PS.aimOf(quat.rotate(this.player.q, [0, 0, 1])).yaw; };
-
-  Game.prototype._playerServe = function (power, yaw) {
-    var b = this.ball;
+  // was, only by way of the server's own half (PS.playerServe).
+  Game.prototype._playerServe = function (power, yaw, pl) {
+    pl = pl || this.player;
+    var b = this.ball, p0 = this._seen(pl, b.p), assist = this._assist();
+    if (yaw === undefined) yaw = this._faceYaw(pl);
+    if (assist > 0) yaw = PS.lerp(yaw, PS.yawTowards(p0, this._feedTo(other(pl.who), pl)), assist);
     this.toss = null;
-    b.v = PS.playerServe(b.p, power, yaw === undefined ? this._faceYaw() : yaw);
+    b.v = this._seen(pl, PS.playerServe(p0, power, yaw));
     b.spin = 0;
-    this._afterPlayerHit(power, true);
+    this._afterPlayerHit(power, true, pl);
   };
 
-  Game.prototype._playerHit = function (power) {
-    var b = this.ball, pl = this.player;
+  Game.prototype._playerHit = function (power, pl) {
+    pl = pl || this.player;
+    var b = this.ball, assist = this._assist();
     var aim = PS.aimOf(quat.rotate(pl.q, [0, 0, 1]));
-    var shot = PS.playerShot(b.p, {
+    var shot = PS.playerShot(this._seen(pl, b.p), {
       power: power, yaw: aim.yaw, elev: aim.elev,
-      brush: pl.vel[2] < 0 ? clamp(pl.vel[1] / 2, -1, 1) : 0
+      brush: pl.vel[2] < 0 ? clamp(pl.vel[1] / 2, -1, 1) : 0,
+      towards: assist > 0 ? this._feedTo(other(pl.who), pl) : null, assist: assist
     });
-    b.v = shot.v; b.spin = shot.spin;
-    this._afterPlayerHit(power, false);
+    b.v = this._seen(pl, shot.v); b.spin = shot.spin;
+    this._afterPlayerHit(power, false, pl);
   };
 
-  Game.prototype._afterPlayerHit = function (power, isServe) {
+  Game.prototype._afterPlayerHit = function (power, isServe, pl) {
     var b = this.ball;
     this.phase = 'rally';
-    this.rally = newRally('player', isServe);
-    this._sinceHit = 0;
-    this._gap = null;
-    this.events.push({ type: 'paddle', who: 'player', power: power, p: b.p.slice() });
+    this.rally = newRally(pl.who, isServe);
+    pl.sinceHit = 0;
+    this._letGo(false);
+    this.events.push({ type: 'paddle', who: pl.who, power: power, p: b.p.slice() });
+    if (this.rival) return;
 
     // The bot reads the shot, then starts moving after its reaction time.
     var lv = this.level();
@@ -354,16 +399,18 @@
     this.ai.moveAt = this.time + lv.reaction;
   };
 
-  // Where the bot plays the ball to when it is being kind: where the player holds the paddle.
-  Game.prototype._feedTo = function () {
-    var pl = this.player;
+  // Where a ball is played to for the one on that side to reach it: where that paddle is held. As the
+  // hitter has it (`by`, a hand), or in the world.
+  Game.prototype._feedTo = function (who, by) {
+    var pl = this.hand(who);
     if (!pl.held) return null;
-    return [clamp(pl.home[0], -0.75, 0.75), clamp(pl.home[1], T.H + 0.1, T.H + 0.45), clamp(pl.home[2], HALF_L + 0.05, HALF_L + 0.9)];
+    var at = [clamp(pl.home[0], -0.75, 0.75), clamp(pl.home[1], T.H + 0.1, T.H + 0.45), clamp(pl.home[2], HALF_L + 0.05, HALF_L + 0.9)];
+    return by ? this._seen(by, this._seen(pl, at)) : at;
   };
 
   Game.prototype._aiServe = function () {
     var b = this.ball;
-    var shot = PS.aiServe(b.p, this.rng, this.level(), this._feedTo());
+    var shot = PS.aiServe(b.p, this.rng, this.level(), this._feedTo('player'));
     b.v = shot.v; b.spin = shot.spin;
     this._afterAiHit(true, 0.4);
   };
@@ -377,7 +424,7 @@
     var speed = Math.sqrt(b.v[0] * b.v[0] + b.v[2] * b.v[2]);
     var whiff = lv.whiff * (speed / 6) * (speed / 6);
     if (Math.abs(this.ai.x - b.p[0]) > lv.reach || this.rng() < whiff) return;   // beaten
-    var shot = PS.aiShot(b.p, lv, this.rng, this._feedTo());
+    var shot = PS.aiShot(b.p, lv, this.rng, this._feedTo('player'));
     b.v = shot.v; b.spin = shot.spin;
     this._afterAiHit(false, 0.5);
   };
@@ -386,7 +433,7 @@
     var b = this.ball;
     this.phase = 'rally';
     this.rally = newRally('ai', isServe);
-    this._gap = null;
+    this._letGo(false);
     this.ai.swing = 1;
     this.ai.y = b.p[1];
     this.ai.targetX = this.ai.x * 0.3;                 // drift back towards the middle
@@ -461,6 +508,23 @@
     if (this.phase === 'rally' && r.lastHitter === 'player' && b.p[2] < 0) y = b.p[1];
     if (this.time >= ai.moveAt) ai.x = approach(ai.x, clamp(ai.targetX, -1.4, 1.4), lv.paddleSpeed * dt);
     ai.y = approach(ai.y, clamp(y, T.H + 0.08, T.H + 0.7), 2.5 * dt);
+  };
+
+  // The game as the one on that side has it: with the ball coming from the far end, and themselves for
+  // the player. Only to look at: what the renderer and AutoPlayer need of it.
+  Game.prototype.seenBy = function (who) {
+    if (who === 'player') return this;
+    var r = this.rally, ball = this.ball.clone();
+    ball.p = PS.flip(ball.p); ball.v = PS.flip(ball.v);
+    // The same one for as long as the rally is: that is how a new one is told.
+    if (this._mirrored !== r) {
+      this._mirrored = r;
+      this._mirror = r ? { lastHitter: other(r.lastHitter) } : null;
+    }
+    return {
+      ball: ball, player: this.rival, rival: this.player, rally: this._mirror, phase: this.phase, time: this.time,
+      server: other(this.server), toss: this.toss, serveReadyAt: this.serveReadyAt, tossTime: this.tossTime
+    };
   };
 
   PS.Game = Game;

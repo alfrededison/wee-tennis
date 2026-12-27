@@ -4,9 +4,11 @@
 //   NODE_PATH=<dir containing playwright> node tests/e2e/room.js [<directory for screenshots>]
 // Passes when a wrong code is told of; a phone came in, pointed and opened a game; its motion took the
 // direct way, and with that way barred, the way through the room; a second phone made it a game for two,
-// each playing their own half; a third was turned away; the one who was left could play on alone; in
-// Bowling the buttons were those of the player whose turn it is; a phone that was reloaded, and a
-// screen that was, had their places back; and a phone alone can play by touch.
+// each playing their own half; a third was turned away; the one who was left could play on alone, be the
+// other gone or only locked; in Bowling the buttons were those of the player whose turn it is; in Table
+// Tennis the two played each other; a phone that was reloaded, and a screen that was, had their places
+// back; a phone that had gone without a word did not keep its place; and a phone alone can play by touch,
+// its two buttons pressing nothing in the game behind them.
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -87,6 +89,18 @@ function hand() {
     const current = () => screen.evaluate(() => window.pingSwing.current());
     const at = (n) => screen.evaluate((i) => { const p = window.pingSwing.players[i].input; return [p.x, p.y]; }, n - 1);
 
+    // A room of its own with a phone that never says a word after it came in: see the end.
+    const ghost = await context.newPage();
+    await ghost.goto(BASE + 'pad.html');
+    const ghostCode = String(Number(code) + 1).padStart(6, '0').slice(-6), ghostCame = Date.now();
+    const comeIn = (id, role) => ghost.evaluate(([to, me, as]) => new Promise((resolve) => {
+      const ws = new WebSocket(`ws://${location.host}/ws/${to}?role=${as}&id=${me.repeat(16)}`), said = [];
+      (window.kept = window.kept || []).push(ws);
+      ws.onmessage = (e) => said.push(e.data);
+      ws.onopen = () => setTimeout(() => resolve(said.join()), 300);
+    }), [ghostCode, id, role]);
+    await comeIn('s', 'screen');
+    await comeIn('a', 'pad');
     // The page in one piece, for the app: as it is in the source, without what the site adds.
     const app = await (await fetch(new URL('/app.json', screen.url()))).json(), web = path.join(__dirname, '../../web');
     const inWeb = fs.readdirSync(web, { recursive: true }).filter((f) => fs.statSync(path.join(web, f)).isFile() && !path.basename(f).startsWith('.'));
@@ -154,9 +168,23 @@ function hand() {
     await one.press('#restart');
     await until('a round for one', () => screen.evaluate(() => !window.pingSwing.active().duo));
 
-    // ---- taking turns, and coming back ----
     await two.click('#join button');
     await until('the second phone again', () => here(2));
+    await one.press('#restart');
+    await until('a round for two again', () => screen.evaluate(() => !!window.pingSwing.active().duo));
+    // A phone that is locked is out of it, though its page is still there; and back when it is woken.
+    const look = (phone, state) => phone.evaluate((to) => {
+      Object.defineProperty(document, 'visibilityState', { value: to, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+    await look(two, 'hidden');
+    await until('the banner for a locked phone', async () => /Player 2 has gone/.test(await screen.textContent('#banner-title')));
+    await one.press('#restart');
+    await until('a round for one again', () => screen.evaluate(() => !window.pingSwing.active().duo));
+    await look(two, 'visible');
+    await until('the locked phone back', async () => await here(2) && await two.textContent('#who') === 'PLAYER 2');
+
+    // ---- taking turns, and coming back ----
     await one.press('#games');
     await one.click('#list-items button:has-text("Bowling")');
     await until('bowling', async () => await current() === 'bowling' && await screen.evaluate(() => !!window.pingSwing.active().duo));
@@ -169,12 +197,46 @@ function hand() {
     await one.click('#join button');
     await until('the first phone back in its place', async () => await here(1) && await one.textContent('#who') === 'PLAYER 1');
 
-    // A game for one is the player's who chose it.
+    // The two play each other. The hands are the game's own idea of a player's.
     await two.press('#games');
     await two.click('#list-items button:has-text("Table Tennis")');
-    await until('tennis', async () => await current() === 'tennis');
-    await until('the first to be told', async () => /Player 2 is playing/.test(await one.textContent('#hint')));
+    await until('tennis for two', async () => await current() === 'tennis' && await screen.evaluate(() => !!window.pingSwing.game.rival));
+    if (await one.textContent('#recenter') && await screen.evaluate(() => !window.pingSwing.players[0].ready())) await one.press('#recenter');
     await until('the match', () => screen.evaluate(() => window.pingSwing.game.phase === 'serve'));
+    await until('both paddles to be held', () => screen.evaluate(() => window.pingSwing.game.hands.every((h) => h.held)));
+    await two.press('#calibrate');
+    await until('the calibration of the second player', async () => /Player 2 . Calibrate/.test(await screen.textContent('#banner-title')));
+    if (await one.textContent('#calibrate') === 'Stop calibrating') throw new Error('the first player was told of the calibration of the second');
+    await two.press('#calibrate');
+    await screen.evaluate(() => {
+      const players = window.pingSwing.players, sides = ['player', 'ai'];
+      players.forEach((player, i) => {
+        const auto = new PS.AutoPlayer();
+        player.controller.control = () => auto.control(window.pingSwing.game.seenBy(sides[i]));
+      });
+    });
+    const hits = { player: 0, ai: 0 };
+    await until('a rally between the two', async () => {
+      const r = await screen.evaluate(() => { const g = window.pingSwing.game; return g.phase === 'rally' ? g.rally.lastHitter : ''; });
+      if (r) hits[r]++;
+      return hits.player > 3 && hits.ai > 3;
+    });
+    await shot(screen, 'versus');
+    await shot(two, 'phone-versus');
+    // The first stops playing, and so loses the point.
+    await screen.evaluate(() => { window.pingSwing.players[0].controller.control = () => ({ pos: [1.3, 0.8, 2.6], q: [0, 0, 0, 1], spin: 0 }); });
+    await until('a point', () => screen.evaluate(() => { const s = window.pingSwing.game.score; return s.player + s.ai > 0; }));
+    const [mine, theirs] = await Promise.all([one, two].map((p) => p.textContent('#score')));
+    const flip = (t) => t.replace(/^YOU (\d+) : (\d+) PLAYER \d$/, '$2 $1');
+    if (!/ PLAYER 2$/.test(mine) || !/ PLAYER 1$/.test(theirs) || flip(mine) !== flip(theirs).split(' ').reverse().join(' ')) throw new Error(`the scores do not go together: ${mine} / ${theirs}`);
+    await screen.waitForTimeout(300);
+    await shot(screen, 'versus-point');
+
+    // A game for one is the player's who chose it.
+    await two.press('#games');
+    await two.click('#list-items button:has-text("Splash Run")');
+    await until('a game for one', async () => await current() === 'splash-run');
+    await until('the first to be told', async () => /Player 2 is playing/.test(await one.textContent('#hint')));
     await one.evaluate(() => document.getElementById('games').click());
     await one.click('#list-items button:has-text("Show all")');
     await until('the menu', async () => await current() === null);
@@ -191,7 +253,7 @@ function hand() {
     watch(alone, 'phone alone');
     await alone.goto(BASE);
     await until('a phone to be led to the controller', async () => /\/pad$/.test(alone.url()));
-    await alone.click('a');
+    await alone.click('a[href*=solo]');
     await until('the page on the phone', () => alone.evaluate(() => !!window.pingSwing));
     const card = await alone.evaluate(() => {
       const b = PS.menuLayout(PS.GAME_LIST.length)[1], v = window.pingSwing.view;
@@ -201,8 +263,19 @@ function hand() {
     await until('a game by touch', () => alone.evaluate(() => window.pingSwing.current() !== null && window.pingSwing.mode() === 'keys'));
     await alone.waitForTimeout(500);
     await shot(alone, 'alone');
+    await alone.evaluate(() => window.pingSwing.show('tennis'));
+    await until('the match', () => alone.evaluate(() => window.pingSwing.game.phase === 'serve'));
+    await alone.waitForTimeout(1200);
+    await alone.tap('#touch-pause');
+    await alone.waitForTimeout(200);
+    if (!await alone.evaluate(() => window.pingSwing.game.paused && window.pingSwing.keys.strokeAt === -Infinity)) throw new Error('the Pause button swung the paddle');
     await alone.tap('#touch-games');
     await until('the way back', () => alone.evaluate(() => window.pingSwing.current() === null));
+
+    // The one who said nothing for so long has lost the first place to the next who came.
+    await ghost.waitForTimeout(Math.max(0, 21000 - (Date.now() - ghostCame)));
+    const place = await comeIn('b', 'pad');
+    if (!/"welcome","slot":1/.test(place)) throw new Error('a phone that has gone kept its place: ' + place);
 
     if (errors.length) throw new Error('page errors: ' + errors.join('; '));
   } catch (e) {

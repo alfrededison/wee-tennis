@@ -31,11 +31,14 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.journeyapps.barcodescanner.ScanIntentResult
+import com.journeyapps.barcodescanner.ScanOptions
 import java.util.Locale
 
 /**
  * The controller screen: Recenter, the action button of the game that is on, the list of games,
- * the game buttons, the score, the address for the TV, Calibrate, Test range and the settings.
+ * the game buttons, the score, the address for the TV, Calibrate, Test range and the settings. Its Join
+ * room takes the phone into a room of the web site instead, by the QR code that the screen there shows.
  * The paddle itself lives in [PaddleService], which keeps going with the screen off.
  */
 class MainActivity : Activity() {
@@ -44,6 +47,9 @@ class MainActivity : Activity() {
     private lateinit var score: TextView
     private lateinit var hint: TextView
     private lateinit var address: TextView
+    private lateinit var addressLabel: TextView
+    private lateinit var steps: TextView
+    private lateinit var roomButton: Button
     private lateinit var pauseButton: Button
     private lateinit var levelButton: Button
     private lateinit var newGameButton: Button
@@ -64,14 +70,17 @@ class MainActivity : Activity() {
     private var paddle: PaddleService? = null
     private var bound = false
     private var lanAddress: String? = null
+    /** A room to go into as soon as the service is there to do it. */
+    private var roomToJoin: RoomAddress? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            paddle = (binder as PaddleService.Link).service.also {
+            paddle = (binder as PaddleService.Local).service.also {
                 it.onChange = ::render
                 it.onStopRequested = ::finish
                 it.setWatched(true)
             }
+            joinRoom()
             render()
         }
 
@@ -103,6 +112,9 @@ class MainActivity : Activity() {
         score = findViewById(R.id.score)
         hint = findViewById(R.id.hint)
         address = findViewById(R.id.address)
+        addressLabel = findViewById(R.id.address_label)
+        steps = findViewById(R.id.steps)
+        roomButton = findViewById(R.id.room)
         pauseButton = findViewById(R.id.pause)
         levelButton = findViewById(R.id.level)
         newGameButton = findViewById(R.id.new_game)
@@ -115,6 +127,7 @@ class MainActivity : Activity() {
         rangeButton.setOnClickListener { testRange() }
         gamesButton = findViewById(R.id.games)
         gamesButton.setOnClickListener { showGames() }
+        roomButton.setOnClickListener { if (paddle?.room == null) scanRoom() else paddle?.leaveRoom() }
         actionButton = findViewById(R.id.action)
         // Down and up both matter: a game may fire for as long as the button is held.
         actionButton.setOnTouchListener { _, event ->
@@ -144,6 +157,12 @@ class MainActivity : Activity() {
             askToRunWithScreenOff()
         }
         render()
+        if (savedInstanceState == null) takeLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -291,11 +310,64 @@ class MainActivity : Activity() {
         Toast.makeText(this, complaint, Toast.LENGTH_SHORT).show()
     }
 
+    /** Opens the camera for the QR code of a room; [onActivityResult] gets what it says. */
+    private fun scanRoom() {
+        val scan = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(getString(R.string.room_scan))
+            .setBeepEnabled(false)
+            .setOrientationLocked(true)         // upright, as the manifest has it
+        startActivityForResult(scan.createScanIntent(this), SCAN)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SCAN) return
+        val text = ScanIntentResult.parseActivityResult(resultCode, data).contents ?: return       // called off
+        val address = RoomAddress.parse(text)
+        if (address == null) {
+            Toast.makeText(this, R.string.toast_not_a_room, Toast.LENGTH_LONG).show()
+            return
+        }
+        roomToJoin = address
+        joinRoom()
+    }
+
+    /**
+     * The controller page of the web site hands its room over with pingswing://join?room=<its address>. Any
+     * page could, so the player is asked first: who is in a room gets the phone's motion.
+     */
+    private fun takeLink(intent: Intent) {
+        val link = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.isHierarchical } ?: return
+        val address = RoomAddress.parse(link.getQueryParameter("room"))
+        if (address == null) {
+            Toast.makeText(this, R.string.toast_not_a_room, Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.room_ask, address.spoken))
+            .setMessage(getString(R.string.room_ask_site, address.host))
+            .setPositiveButton(R.string.room_join) { _, _ ->
+                roomToJoin = address
+                joinRoom()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun joinRoom() {
+        val to = roomToJoin ?: return
+        val service = paddle ?: return              // it is on its way: onServiceConnected comes back here
+        roomToJoin = null
+        service.join(to)
+    }
+
     /** The TV's games to pick from, and the way back to its list of them. */
     private fun showGames() {
         val games = paddle?.games.orEmpty()
         if (games.isEmpty()) {
-            Toast.makeText(this, R.string.hint_open_address, Toast.LENGTH_SHORT).show()
+            val how = if (paddle?.room == null) R.string.hint_open_address else R.string.hint_room_waiting
+            Toast.makeText(this, how, Toast.LENGTH_SHORT).show()
             return
         }
         val names = (games.map { it.title } + getString(R.string.games_all)).toTypedArray()
@@ -429,15 +501,26 @@ class MainActivity : Activity() {
         val pageMissing = p != null && p.pageMissing && !connected
         val url = lanAddress?.takeIf { port != 0 && !pageMissing }?.let { "http://$it:$port" }
 
-        address.text = url ?: getString(
+        val room = p?.room
+        p?.takeRoomComplaint()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+
+        address.text = room?.spoken ?: url ?: getString(
             if (serverError) R.string.address_failed else if (pageMissing) R.string.address_no_page else R.string.address_none
         )
-        status.setText(if (connected) R.string.status_connected else R.string.status_waiting)
+        addressLabel.text = if (room == null) getString(R.string.address_label) else getString(R.string.room_label, room.host)
+        steps.setText(if (room == null) R.string.steps else R.string.steps_room)
+        roomButton.setText(if (room == null) R.string.room_join else R.string.room_leave)
+        status.text = when {
+            room == null -> getString(if (connected) R.string.status_connected else R.string.status_waiting)
+            p.player > 0 -> getString(R.string.status_player, p.player)
+            else -> getString(R.string.status_connecting)
+        }
         status.setTextColor(getColor(if (connected) R.color.good else R.color.muted))
         val tennis = game.isTennis
         val menu = game.game == PaddleService.MENU
         score.text = when {
-            tennis -> getString(R.string.score, game.you, game.bot)
+            game.watching -> game.title.ifEmpty { getString(R.string.game_tennis) }
+            tennis -> getString(R.string.score, game.you, game.bot, game.rival.ifEmpty { getString(R.string.bot) }.uppercase(Locale.US))
             menu -> getString(R.string.score_menu)
             game.sub.isEmpty() -> game.score
             else -> getString(R.string.score_arcade, game.score, game.sub)
@@ -445,21 +528,28 @@ class MainActivity : Activity() {
         // What the TV is waiting for comes first; then what the game that is on has to say.
         val waitingFor = when {
             p != null && !p.sensorsAvailable -> R.string.hint_no_sensor
-            pageMissing && !serverError -> pageHint(p)
-            url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
+            room != null && p.player == 0 -> R.string.hint_room_connecting
+            room != null && !connected -> R.string.hint_room_waiting
+            room == null && pageMissing && !serverError -> pageHint(p)
+            room == null && url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
             !connected -> R.string.hint_open_address
             !aimed && !menu -> R.string.hint_recenter
             else -> null
         }
         when {
             waitingFor != null -> hint.setText(waitingFor)
+            game.watching -> hint.text = getString(R.string.hint_watching, 3 - (p?.player ?: 1))
             menu -> hint.setText(if (aimed) R.string.hint_menu else R.string.hint_menu_unaimed)
             tennis -> hint.setText(
                 when {
                     game.calStep >= 0 -> R.string.hint_calibrating
                     game.testStep >= 0 -> R.string.hint_range_test
                     game.paused -> R.string.hint_paused
-                    game.phase == "over" -> if (game.winner == "player") R.string.hint_won else R.string.hint_lost
+                    game.phase == "over" -> when {
+                        game.winner == "player" -> R.string.hint_won
+                        game.rival.isEmpty() -> R.string.hint_lost
+                        else -> R.string.hint_lost_rival
+                    }
                     game.phase == "serve" && game.server == "player" -> R.string.hint_serve
                     else -> R.string.hint_play
                 }
@@ -470,11 +560,11 @@ class MainActivity : Activity() {
         }
 
         val canPlay = connected && aimed
-        val midMatch = canPlay && !menu && game.phase != "idle" && game.phase != "over"
+        val midMatch = canPlay && !menu && !game.watching && game.phase != "idle" && game.phase != "over"
         pauseButton.isEnabled = midMatch
         pauseButton.setText(if (game.paused) R.string.resume else R.string.pause)
         newGameButton.isEnabled = canPlay && !menu
-        levelButton.isEnabled = connected && game.level.isNotEmpty()
+        levelButton.isEnabled = connected && !game.watching && game.level.isNotEmpty()
         gamesButton.isEnabled = connected
         gamesButton.text = when {
             !connected || menu -> getString(R.string.games)
@@ -488,7 +578,8 @@ class MainActivity : Activity() {
         sideButtons.visibility = if (connected && game.sides) View.VISIBLE else View.GONE
         if (sideButtons.visibility != View.VISIBLE) pushSide(0)
         // Calibrating and the range test are table tennis's.
-        calibrateButton.isEnabled = !connected || tennis
+        val atTable = !connected || (tennis && !game.watching)
+        calibrateButton.isEnabled = atTable
         calibrateButton.setText(
             when {
                 game.calStep >= 0 -> R.string.calibrate_stop
@@ -497,7 +588,7 @@ class MainActivity : Activity() {
             }
         )
         rangeButton.setText(if (game.testStep >= 0) R.string.range_test_stop else R.string.range_test)
-        rangeButton.isEnabled = game.calStep < 0 && (!connected || tennis)
+        rangeButton.isEnabled = game.calStep < 0 && atTable
         levelButton.text = when (game.level) {
             "easy" -> getString(R.string.level, getString(R.string.level_easy))
             "normal" -> getString(R.string.level, getString(R.string.level_normal))
@@ -509,5 +600,6 @@ class MainActivity : Activity() {
     private companion object {
         const val ADDRESS_POLL_MS = 2000L
         const val NO_FINGER = -1
+        const val SCAN = 1
     }
 }

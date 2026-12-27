@@ -357,7 +357,7 @@
     if (game.cal >= 0) return 'Calibrating: follow the steps on the screen.';
     if (game.test >= 0) return 'Range test: take the paddle into each ring on the screen and hold it there.';
     if (game.paused) return 'Paused.';
-    if (tennis && game.phase === 'over') return game.winner === 'player' ? 'You win! Tap New game to play again.' : 'The bot wins. Tap New game for a rematch.';
+    if (tennis && game.phase === 'over') return game.winner === 'player' ? 'You win! Tap New game to play again.' : (game.rival || 'The bot') + ' wins. Tap New game for a rematch.';
     if (tennis && game.phase === 'serve' && game.server === 'player') return 'Your serve: flick the phone to toss the ball, then hit it as it comes down';
     if (tennis) return 'The paddle on the screen follows your phone. Swing it through the ball.';
     return game.phase === 'over' ? 'Game over. Tap New game to play again.' : String(game.hint || '');
@@ -371,7 +371,7 @@
     $('status').textContent = screenHere ? 'Room ' + code : 'Not connected';
     $('status').className = screenHere ? 'on' : '';
     $('score').textContent = !screenHere ? '' : (menu ? 'Pick a game' : (watching ? String(game.title || 'Table Tennis')
-      : (tennis ? 'YOU ' + game.you + ' : ' + game.bot + ' BOT' : game.score + (game.sub ? ' \u00b7 ' + game.sub : ''))));
+      : (tennis ? 'YOU ' + game.you + ' : ' + game.bot + ' ' + String(game.rival || 'bot').toUpperCase() : game.score + (game.sub ? ' \u00b7 ' + game.sub : ''))));
     $('hint').textContent = hintOf(tennis, menu);
     $('action').hidden = !(screenHere && game.action);
     $('action').textContent = String(game.action || '').toUpperCase();
@@ -389,9 +389,14 @@
     $('range').disabled = game.cal >= 0;
   }
 
-  // A phone that was put away has lost its place: which way the screen is, and often the connection.
+  // A phone that is locked or put away gives no motion, and its connection may live on: it leaves the
+  // room, so that the other player can go on alone, and comes back as the page is looked at again.
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState !== 'visible' || !socket) return;
+    if (!socket) return;
+    if (document.visibilityState !== 'visible') {
+      socket.rest();
+      return;
+    }
     stayOn();
     socket.hurry();
   });
@@ -406,6 +411,15 @@
     var at = /^#(\d{6})$/.exec(location.hash);
     if (at && !socket) $('code').value = at[1].slice(0, 3) + ' ' + at[1].slice(3);
   }
+  // The app does it better, for those who have it: it takes the room over from this page (MainActivity.kt).
+  $('app').hidden = !/Android/.test(navigator.userAgent);
+  $('app').addEventListener('click', function (e) {
+    var typed = $('code').value.replace(/\D/g, '');
+    this.href = 'pingswing://join?room=' + encodeURIComponent(location.href.split(/[?#]/)[0] + '#' + typed);
+    if (typed.length === 6) return;
+    complain('Type the code first.');
+    e.preventDefault();
+  });
   window.addEventListener('hashchange', fromAddress);
   fromAddress();
 

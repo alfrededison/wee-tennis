@@ -85,6 +85,10 @@ html, body {
   box-shadow: 0 0 1.6vmin #ffb347;
 }
 
+/* Two people who play each other. */
+#scoreboard.duo #name-you { color: #ffb347; }
+#scoreboard.duo #name-bot { color: #5fd4ff; }
+
 .pill {
   position: absolute;
   top: 3.6vmin;

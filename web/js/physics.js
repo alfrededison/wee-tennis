@@ -195,6 +195,8 @@
   // sends the ball long; too closed sends it into the net. To the side it is more forgiving: a wrist
   // turns a phone a long way in a swing, so a shot that would go wide is brought back to the edge of
   // the table, unless the face was turned well away (WILD_YAW).
+  // With swing.towards (a point beyond the far end), a shot that would land goes that much more its way:
+  // swing.assist, 0..1. One that goes long, wide or into the net still does.
   PS.playerShot = function (p0, swing) {
     var power = clamp(swing.power, 0, 1);
     var T = lerp(0.66, 0.36, power);
@@ -210,6 +212,9 @@
     var tx = p0[0] * 0.35 + Math.tan(aim) * (p0[2] - tz);
     var edge = TABLE.W / 2 - 0.12 + Math.max(0, Math.abs(swing.yaw) - WILD_YAW) * 1.5;
     tx = clamp(tx, -edge, edge);
+    if (swing.towards && over === 0 && Math.abs(swing.yaw) <= WILD_YAW) {
+      tx = lerp(tx, through(p0, swing.towards, tz), swing.assist);
+    }
     var v = PS.solveShot(p0, tx, tz, T, spin);
     if (over === 0) {
       // A clean face always clears the net: add loft rather than punish a low contact point.
@@ -230,6 +235,14 @@
     var vy = (TABLE.H + R - p0[1] + 0.5 * G * T1 * T1) / T1;
     return [Math.tan(clamp(aim, -0.22, 0.22)) * -vz, vy, vz];
   };
+
+  // Where to land at the depth tz, on the table, for the ball to go on to the point P.
+  function through(p0, P, tz) {
+    return clamp(p0[0] + (P[0] - p0[0]) * (tz - p0[2]) / (P[2] - p0[2]), -TABLE.W / 2 + 0.12, TABLE.W / 2 - 0.12);
+  }
+
+  // The face's yaw that serves the ball straight at the point P (hitter frame).
+  PS.yawTowards = function (p0, P) { return P ? Math.atan2(P[0] - p0[0], p0[2] - P[2]) / AIM_GAIN : 0; };
 
   // True if a serve from p0 that first bounces z1 from the net after T1 seconds, going vz towards
   // the net and `side` times that to the right, then clears the net and comes down on the other
@@ -288,7 +301,7 @@
     for (i = 0; i < depths.length; i++) {
       for (j = 0; j <= 2; j++) {
         var tz = -depths[i], T = lerp(level.tSlow, level.tFast, j / 2);
-        var tx = clamp(p0[0] + (P[0] - p0[0]) * (tz - p0[2]) / (P[2] - p0[2]), -TABLE.W / 2 + 0.12, TABLE.W / 2 - 0.12);
+        var tx = through(p0, P, tz);
         var ball = new Ball();
         ball.p = p0.slice(); ball.v = clearNet(p0, tx, tz, T, spin); ball.spin = spin;
         var at = PS.predict(ball, 2.5, function (b) { return b.p[2] <= P[2]; });

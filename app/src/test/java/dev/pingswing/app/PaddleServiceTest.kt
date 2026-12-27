@@ -48,6 +48,15 @@ class PaddleServiceTest {
         }
     }
 
+    @Test
+    fun `in a room the page says who the other player is and when this one only looks on`() {
+        val match = state("""{"t":"state","game":"tennis","you":3,"bot":5,"rival":"Player 2","player":1,"watching":false}""")
+        assertEquals("Player 2", match.rival)
+        assertFalse(match.watching)
+        assertTrue(state("""{"t":"state","game":"splash-run","watching":true}""").watching)
+        assertEquals("", state("""{"t":"state","game":"tennis"}""").rival)
+    }
+
     private val guard = PaddleService.SwingGuard()
     private fun turning(speed: Float) = floatArrayOf(0f, speed, 0f)
 

@@ -28,10 +28,11 @@
   //   onUp(), onDown()   the socket is there, or has gone and is being tried again
   //   onRefused(code)    the room closed it for good (see worker.js): not tried again
   PS.openSocket = function (opt) {
-    var ws = null, heard = 0, wait = 500, timer = null, stopped = false;
+    var ws = null, heard = 0, wait = 500, timer = null, stopped = false, resting = false;
 
     function retry() {
       clearTimeout(timer);
+      if (resting) return;
       timer = setTimeout(open, wait);
       wait = Math.min(wait * 1.7, 8000);
     }
@@ -45,7 +46,7 @@
     function open() {
       var it;
       clearTimeout(timer);
-      if (ws || stopped) return;
+      if (ws || stopped || resting) return;
       try {
         it = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/' + opt.address());
       } catch (e) { retry(); return; }
@@ -64,21 +65,26 @@
       };
       it.onclose = function (e) { gone(it, e.code); };
     }
+    function cut() {
+      var it = ws;
+      if (!it) return;
+      gone(it, 0);
+      try { it.close(); } catch (e) { /* nothing to close */ }
+    }
     var beat = setInterval(function () {
       if (!ws) return;
-      if (Date.now() - heard > DEAD_MS) {
-        // A phone that slept, or a router that went: such a socket says nothing, not even that it is closed.
-        var it = ws;
-        gone(it, 0);
-        try { it.close(); } catch (e) { /* nothing to close */ }
-      } else if (ws.readyState === 1) ws.send('ping');
+      // A phone that slept, or a router that went: such a socket says nothing, not even that it is closed.
+      if (Date.now() - heard > DEAD_MS) cut();
+      else if (ws.readyState === 1) ws.send('ping');
     }, PING_MS);
     open();
     return {
       send: function (text) { if (ws && ws.readyState === 1) ws.send(text); },
       // For what is worth nothing late: not added to what already waits to go out.
       sendNow: function (text) { if (ws && ws.readyState === 1 && ws.bufferedAmount < 2000) ws.send(text); },
-      hurry: function () { wait = 500; if (!ws) open(); },
+      hurry: function () { resting = false; wait = 500; if (!ws) open(); },
+      // Out of the room until hurry() is called.
+      rest: function () { resting = true; clearTimeout(timer); cut(); },
       stop: function () { stopped = true; clearTimeout(timer); clearInterval(beat); if (ws) ws.close(); }
     };
   };

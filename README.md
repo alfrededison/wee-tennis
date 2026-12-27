@@ -5,7 +5,7 @@ Android phone is the paddle, the pointer and the button.
 
 | Game | How it is played |
 | --- | --- |
-| Table Tennis | Swing the phone like a paddle and beat the bot to 11 |
+| Table Tennis | Swing the phone like a paddle and beat the bot, or each other, to 11 |
 | Bowling | Swing your arm as if rolling a ball down the lane: ten frames, strikes and spares |
 | Splash Run | Jog on the spot to run, stand still to stop at fire, spikes and falling rocks, jump the gaps; at each stage's boss lean to dodge and shake to shoot. Endless |
 | Fruit Slash | Sweep the pointer fast through tossed fruit; never cut the spiked firecrackers |
@@ -22,6 +22,8 @@ Android phone is the paddle, the pointer and the button.
   over Wi‑Fi. Nothing is installed on the TV.
 - The **games** are not in the app: it downloads them from the web site and keeps them, so the internet is
   needed the first time only. Each time it is opened it looks for newer ones.
+- Or the app **joins a room** of the web site by its QR code, and serves nothing: see
+  [On the web](#on-the-web-no-app-a-room-code-two-players).
 - The **TV or PC** opens the address shown on the phone in its browser. That page shows the
   games to pick from, draws the one that is on and runs all of its logic (physics, rules, the bot).
 
@@ -146,30 +148,42 @@ Add `?auto` to the address to watch a demo of a game, e.g. `http://<phone>:8080/
 
 ## On the web: no app, a room code, two players
 
-`online/` puts the same games on a web site, for a phone on which nothing is installed (an iPhone too):
+`online/` puts the same games on a web site, for two players and for phones on which nothing is
+installed (an iPhone too):
 
 1. Open the site on the TV or PC. It shows a six-digit room code and a QR code.
 2. On the phone scan the QR code, or open `<site>/pad` and type the code. Tap **JOIN** and allow the
    motion sensors. The phone is now the controller, with the buttons of the app.
+   With the app, tap **Join room** and scan the same QR code (or tap *Join with it* on that page).
 3. A second phone comes in with the same code. The games marked **2P** are then for both:
 
 | | |
 | --- | --- |
 | Side by side, at the same time | Gift Catch, Road Racer, Saucer Attack, Balloon Pop, Fruit Slash, Sky Glider, Goalie |
 | A frame each, in turns | Bowling |
+| Against each other | Table Tennis |
 
-Both start out with the same traffic, presents and penalties, and the higher score wins. Table Tennis and
-Splash Run are for one: whoever picks them plays. A player who comes in while a round is on taps
-**New game** to join in.
+In all but table tennis both start out with the same traffic, presents and penalties, and the higher score
+wins. Splash Run is for one: whoever picks it plays. A player who comes in while a round is on taps
+**New game** to join in; when one has gone or locked their phone, the other taps it to play on alone.
+
+In table tennis each sees the table from their own end, on half of the screen. A ball goes the way it
+is aimed, but is drawn towards where the other player holds the paddle: a lot on Easy, little on
+Hard, by the same measure as the bot's (the Settings slider for how much the ball comes to you is the
+one of the player who opened the game). How hard it is hit, and whether it goes long or into the net, is
+left as it was. Each player calibrates for themselves.
 
 With no TV or PC at hand, the site can also be played on the phone itself, by touch.
 
-The app is still the better controller: it goes on with the phone's screen off, reads the sensors about
-100 times a second (a browser gives about 60), has the volume keys, needs no internet and always buzzes (an
-iPhone's browser cannot). It works as before, over Wi-Fi, for one player; it does not use room codes.
+The app is still the better controller, in a room too: it goes on with the phone's screen off, reads the
+sensors about 100 times a second (a browser gives about 60), has the volume keys and always buzzes (an
+iPhone's browser cannot). Out of a room it works as before: it serves the page itself, over Wi-Fi and
+without the internet, for one player. **Leave room** goes back to that.
 
-The phone and the screen do not have to be on the same Wi-Fi. The motion goes straight from one to the
-other where their networks let it (WebRTC), and through the server where they do not.
+The phone and the screen do not have to be on the same Wi-Fi. A browser's motion goes straight from one to
+the other where their networks let it (WebRTC), and through the server where they do not. The app's always
+goes through the server, which takes a little longer; and at 100 messages a second one phone uses up the
+day's share of Cloudflare's free plan in about five and a half hours.
 
 ### Putting it on the web
 
@@ -195,7 +209,7 @@ side (`http://localhost:8787`).
 holds the rooms.
 
 The page as it is in `web/` is also put into one file, `app.json`, which is where the app gets it
-(`PageStore.kt`). So a change to a game takes one deploy, and no new app: a TV has it when the page
+(`PageStore.kt`). So a change to a game takes one deploy, and no new app: a TV served by the app has it when the page
 is loaded the next time, or as soon as it shows the menu. The app needs a new version only for what the phone
 itself does. If the page comes to need that, raise `NEEDS` in `online/build.mjs` and `GamePage.LEVEL`
 together: older apps then stay with the page they have.
@@ -213,7 +227,8 @@ the host.
 
 `duo: 'split'` makes a game one for two players as well, with nothing more to do: each gets a round of
 their own, on half of the screen. `duo: 'turns'` has them play one after the other, and needs the round to
-have a `turns()`.
+have a `turns()`. `duo: 'versus'` is for a game with a `create(ctx)` of its own that lets the two
+play each other, as `tennis.js` does.
 
 A game played by moving the phone about (`splash-run.js`, `bowling.js`) also has a `motion(sample)`, which
 gets every motion sample, and `grip: true`, which has the phone
@@ -257,7 +272,7 @@ the menu, the arcade host) and every arcade game played for minutes on end at ea
 node --test tests/web/*.test.js
 ```
 
-The phone's web server:
+The phone's web server, and its link to a room:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -279,6 +294,7 @@ Playwright on `NODE_PATH`.
 | `app/src/main/java/dev/pingswing/app/` | The phone app: sensors, web server, the service that keeps them running, controller and settings screen |
 | `web/` | The page the TV loads, from the web site or from the app |
 | `app/src/main/java/dev/pingswing/app/PageStore.kt` | Gets that page from the web site for the app, and keeps it |
+| `app/src/main/java/dev/pingswing/app/RoomLink.kt` | The app's place in a room of the web site, in place of its own server (`GameServer.kt`) |
 | `web/js/shell.js` | The link to the phone, who is playing and with what, the game that is on |
 | `online/` | The web site: rooms (`src/worker.js`), the screen's end of one (`public/js/room.js`), the controller for a phone's browser (`public/pad.html`) |
 | `web/js/games.js` | What a game is, where the phone points, the host of the arcade games |

@@ -11,6 +11,9 @@
 //                                               {t:'welcome', slot}, {t:'screen', here}  to a phone
 //   'ping' is answered with 'pong' without waking the room.
 //
+// A phone that has not been heard of for a while, not even a 'ping', is taken to have gone as soon as
+// another one comes: its place is free again. If it was only asleep, it connects anew.
+//
 // Closed with 4000: the same page has connected anew; 4403: two phones are in already;
 // 4404: there is no such room; 4409: the code is another screen's; 1008: not what a page would do.
 import { DurableObject } from 'cloudflare:workers';
@@ -18,6 +21,7 @@ import { DurableObject } from 'cloudflare:workers';
 const SLOTS = [1, 2];
 const MAX_CHARS = 8192;
 const PER_SECOND = 200, BURST = 600;          // messages; a phone's motion is 60 a second
+const QUIET_MS = 20 * 1000;                   // a phone says 'ping' every 5 s (relay.js, RoomLink.kt)
 const EMPTY_MS = 10 * 60 * 1000;              // a room is kept this long for a screen that has gone
 
 export class Room extends DurableObject {
@@ -68,8 +72,19 @@ export class Room extends DurableObject {
     return null;
   }
 
+  // When this connection was last heard of.
+  heardAt(ws) {
+    return Math.max(ws.deserializeAttachment().since, this.rates.get(ws)?.at || 0, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0);
+  }
+
   async addPad(ws, id, wanted) {
     if (!await this.ctx.storage.get('owner')) return [4404, 'no such room'];
+    for (const old of this.live('pad')) {
+      const was = old.deserializeAttachment();
+      if (was.id === id || Date.now() - this.heardAt(old) < QUIET_MS) continue;
+      this.drop(old, 1001, 'quiet');
+      await this.left(was);
+    }
     let slot = 0;
     for (const old of this.live('pad')) {
       const was = old.deserializeAttachment();
@@ -84,7 +99,7 @@ export class Room extends DurableObject {
       slot = free.includes(wanted) ? wanted : free[0];
     }
     this.ctx.acceptWebSocket(ws, ['pad']);
-    ws.serializeAttachment({ role: 'pad', id, slot });
+    ws.serializeAttachment({ role: 'pad', id, slot, since: Date.now() });
     this.tell(ws, { t: 'welcome', slot });
     const screens = this.live('screen');
     this.tell(ws, { t: 'screen', here: screens.length > 0 });

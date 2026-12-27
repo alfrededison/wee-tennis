@@ -112,14 +112,26 @@
         android:textColor="@color/muted"
         android:textSize="13sp" />
 
-    <Button
-        android:id="@+id/games"
-        style="@style/SmallButton"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:layout_weight="0"
-        android:text="@string/games" />
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/games"
+            style="@style/SmallButton"
+            android:layout_height="48dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1.8"
+            android:text="@string/games" />
+
+        <Button
+            android:id="@+id/room"
+            style="@style/SmallButton"
+            android:layout_height="48dp"
+            android:text="@string/room_join" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -171,6 +183,7 @@
         android:background="@color/outline" />
 
     <TextView
+        android:id="@+id/address_label"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
@@ -191,6 +204,7 @@
         android:textStyle="bold" />
 
     <TextView
+        android:id="@+id/steps"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"

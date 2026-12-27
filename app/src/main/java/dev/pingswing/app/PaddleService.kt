@@ -28,17 +28,19 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /**
  * The paddle itself: serves the game page to the TV, streams the phone's motion to it, and buzzes
- * when the paddle meets the ball. It is a foreground service so that all of this carries on with
+ * when the paddle meets the ball. Or it goes into a room of the web site ([join]), whose screen has the
+ * page from there: then it serves none. It is a foreground service so that all of this carries on with
  * the phone's screen off; [MainActivity] is only its face.
  */
 class PaddleService : Service() {
 
-    inner class Link : Binder() {
+    inner class Local : Binder() {
         val service: PaddleService get() = this@PaddleService
     }
 
@@ -72,6 +74,10 @@ class PaddleService : Service() {
         val calStep: Int = -1,
         /** The range test spot the TV is waiting for (0 and up), or -1 when not testing. */
         val testStep: Int = -1,
+        /** Table tennis against another person: what the page calls them. Empty against the bot. */
+        val rival: String = "",
+        /** In a room: another player is at a game for one, and this phone only looks on. */
+        val watching: Boolean = false,
     ) {
         /** Table tennis, or a page from before there were other games. */
         val isTennis: Boolean get() = game == null || game == TENNIS
@@ -105,14 +111,17 @@ class PaddleService : Service() {
     }
 
     private val guard = SwingGuard()
-    private val link = Link()
+    private val binder = Local()
     private val main = Handler(Looper.getMainLooper())
     private lateinit var sensors: MotionSensors
     private lateinit var vibrator: Vibrator
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
-    @Volatile private var server: GameServer? = null
+    /** To the pages of this phone's own server, or to a room. */
+    @Volatile private var link: Link? = null
+    /** Counts the links there have been: what an earlier one still has to say is of no interest. */
+    @Volatile private var linkNumber = 0
     @Volatile private var latest: MotionSensors.Sample? = null
     /** Where the phone pointed when Recenter was pressed; the page turns the paddle by this. */
     @Volatile private var heading: Float? = null
@@ -145,6 +154,14 @@ class PaddleService : Service() {
         private set
     var game = GameState()
         private set
+    /** The room this phone is in, or null: then it serves the page itself. */
+    var room: RoomAddress? = null
+        private set
+    /** Which player it is there, 1 or 2; 0 while the room is not connected. */
+    var player = 0
+        private set
+    /** Why the last room was left without the player's doing (a string), until [takeRoomComplaint]. */
+    private var roomComplaint: Int? = null
     /** The games of the TV that is connected, as it listed them. */
     var games: List<GameEntry> = emptyList()
         private set
@@ -206,13 +223,17 @@ class PaddleService : Service() {
         sensors = MotionSensors(this) { sample ->
             latest = sample
             guard.sample(sample.gyro, sample.accel, SystemClock.uptimeMillis())
-            server?.broadcast(Protocol.motion(sample, heading), droppable = true)
+            link?.broadcast(Protocol.motion(sample, heading), droppable = true)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
         )
         stayAwake()
-        startServer()
+        // The app was left while it was in a room, just now: that is where it goes back to.
+        val kept = roomPrefs()
+        val recent = System.currentTimeMillis() - kept.getLong(ROOM_AT_KEY, 0) in 0..ROOM_KEPT_MS
+        val address = if (recent) RoomAddress.parse(kept.getString(ROOM_KEY, null)) else null
+        if (address != null) enter(address, kept.getString(ROOM_ID_KEY, null) ?: newRoomId()) else startServer()
         pages.refresh()
         sensors.start()
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
@@ -241,7 +262,7 @@ class PaddleService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder = link
+    override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
         alive = false
@@ -250,8 +271,9 @@ class PaddleService : Service() {
         main.removeCallbacks(getPage)
         unregisterReceiver(wokenOrUnlocked)
         sensors.stop()
-        server?.stop()
-        server = null
+        if (room != null) roomPrefs().edit().putLong(ROOM_AT_KEY, System.currentTimeMillis()).apply()
+        link?.stop()
+        link = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wifiLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
@@ -266,21 +288,21 @@ class PaddleService : Service() {
 
     fun command(name: String, value: String? = null) {
         if (displays == 0) return
-        server?.broadcast(Protocol.command(name, value))
+        link?.broadcast(Protocol.command(name, value))
     }
 
     /** The action button: what it does is the game's (fire, pick the game pointed at). */
     fun action(down: Boolean) {
         if (displays == 0) return
         if (down) lastPlayAt = SystemClock.elapsedRealtime()
-        server?.broadcast(Protocol.action(down))
+        link?.broadcast(Protocol.action(down))
     }
 
     /** A side button went down (-1: left, 1: right), or came up (0). */
     fun side(way: Int) {
         if (displays == 0) return
         if (way != 0) lastPlayAt = SystemClock.elapsedRealtime()
-        server?.broadcast(Protocol.command("side", way.toString()))
+        link?.broadcast(Protocol.command("side", way.toString()))
     }
 
     /**
@@ -293,7 +315,7 @@ class PaddleService : Service() {
     fun recenter(): Int? {
         val q = latest?.q ?: return R.string.toast_no_motion
         heading = headingOf(q) ?: return R.string.toast_point_flat
-        server?.broadcast(Protocol.command("recenter"))
+        link?.broadcast(Protocol.command("recenter"))
         buzz(15, 120)
         onChange?.invoke()
         return null
@@ -309,14 +331,14 @@ class PaddleService : Service() {
         calibration = json
         calibrationPrefs().edit().apply { if (json == null) remove(CALIBRATION_KEY) else putString(CALIBRATION_KEY, json) }.apply()
         // To every display, the one that made it included: for that one it changes nothing.
-        server?.broadcast(Protocol.calibration(json))
+        link?.broadcast(Protocol.calibration(json))
     }
 
     private fun calibrationPrefs() = getSharedPreferences("calibration", Context.MODE_PRIVATE)
 
     internal fun tune(setting: Tuning.Setting, position: Int) {
         tuning.set(setting, position)
-        server?.broadcast(Protocol.tune(setting.key, tuning.value(setting)))
+        link?.broadcast(Protocol.tune(setting.key, tuning.value(setting)))
     }
 
     fun resetTuning() {
@@ -325,7 +347,7 @@ class PaddleService : Service() {
     }
 
     private fun sendTuning() {
-        val to = server ?: return
+        val to = link ?: return
         for (text in allTuning()) to.broadcast(text)
     }
 
@@ -380,21 +402,82 @@ class PaddleService : Service() {
             }
     }
 
+    /** Goes into a room of the web site. The phone's own server is not needed there, and stops. */
+    fun join(address: RoomAddress) {
+        val id = newRoomId()
+        roomPrefs().edit().putString(ROOM_KEY, address.toString()).putString(ROOM_ID_KEY, id)
+            .putLong(ROOM_AT_KEY, System.currentTimeMillis()).apply()
+        enter(address, id)
+        onChange?.invoke()
+    }
+
+    /** Leaves the room, and serves the page again. */
+    fun leaveRoom() {
+        roomPrefs().edit().clear().apply()
+        startServer()
+        onChange?.invoke()
+    }
+
+    /** Why the room was left, if it was not the player who did: said once. */
+    fun takeRoomComplaint(): Int? = roomComplaint.also { roomComplaint = null }
+
+    private fun roomPrefs() = getSharedPreferences("room", Context.MODE_PRIVATE)
+
+    private fun newRoomId(): String = UUID.randomUUID().toString().replace("-", "")
+
+    /** Ends the link there is, and with it all that is known from it. Returns the number of the next one. */
+    private fun unlink(): Int {
+        val number = ++linkNumber
+        link?.stop()
+        link = null
+        room = null
+        player = 0
+        port = 0
+        serverError = false
+        setDisplays(0)
+        return number
+    }
+
+    private fun setDisplays(count: Int) {
+        displays = count
+        if (count == 0) {
+            // Nor is there a round any more, in which the keys and the touches are a gripping hand's.
+            games = emptyList()
+            game = GameState()
+        }
+    }
+
+    private fun enter(address: RoomAddress, id: String) {
+        val number = unlink()
+        room = address
+        val listener = object : RoomLink.Listener {
+            override fun onPlace(player: Int) = onLink(number) { this@PaddleService.player = player }
+            override fun onScreen(here: Boolean) = onLink(number) { setDisplays(if (here) 1 else 0) }
+            override fun onMessage(text: String) = hear(number, text)
+            // Not which app this is: that is for a page that came from it.
+            override fun welcome(): List<String> = allTuning() + Protocol.calibration(calibration)
+            override fun onRefused(why: Int) = onLink(number) {
+                roomComplaint = when (why) {
+                    RoomLink.NO_ROOM -> R.string.toast_room_gone
+                    RoomLink.FULL -> R.string.toast_room_full
+                    RoomLink.NO_SITE -> R.string.toast_room_no_site
+                    else -> R.string.toast_room_closed
+                }
+                leaveRoom()
+            }
+        }
+        link = RoomLink(address, id, listener).also { it.start() }
+    }
+
     private fun startServer() {
+        val number = unlink()
         val listener = object : GameServer.Listener {
-            override fun onStarted(port: Int) = onServer { this@PaddleService.port = port }
-            override fun onFailed(error: IOException) = onServer {
+            override fun onStarted(port: Int) = onLink(number) { this@PaddleService.port = port }
+            override fun onFailed(error: IOException) = onLink(number) {
                 serverError = true
                 this@PaddleService.port = 0
             }
-            override fun onDisplaysChanged(count: Int) = onServer {
-                displays = count
-                if (count == 0) {
-                    // Nor is there a round any more, in which the keys and the touches are a gripping hand's.
-                    games = emptyList()
-                    game = GameState()
-                }
-            }
+            override fun onDisplaysChanged(count: Int) = onLink(number) { setDisplays(count) }
 
             // A page that has just connected knows none of the player's settings, and may be one
             // left open since before the app got a newer one.
@@ -405,49 +488,53 @@ class PaddleService : Service() {
                 Log.w(TAG, "Dropped a message from the game page", error)
             }
 
-            override fun onMessage(text: String) {
-                // The page's messages are short and all but flat. A long one is not the page's,
-                // and parsing deeply nested JSON from a stranger could overflow the stack.
-                if (text.length > MAX_MESSAGE_CHARS) return
-                val message = try {
-                    JSONObject(text)
-                } catch (e: JSONException) {
-                    return
-                }
-                when (message.optString("t")) {
-                    "hit" -> {
-                        lastPlayAt = SystemClock.elapsedRealtime()
-                        buzzForHit(message.optDouble("p"))
-                    }
-                    "point" -> buzzForPoint(message.optBoolean("won"))
-                    "cal" -> {
-                        val made = Calibration.canonical(message.optJSONObject("v")) ?: return
-                        lastPlayAt = SystemClock.elapsedRealtime()
-                        buzzTwice()         // the last position was taken, and that is all of them
-                        onServer { keepCalibration(made) }
-                    }
-                    "games" -> {
-                        val listed = readGames(message.optJSONArray("v"))
-                        onServer { games = listed }
-                    }
-                    "state" -> onServer {
-                        val state = readState(message)
-                        // A calibration position was taken: say so in the hand that is holding it out.
-                        if (state.calStep > game.calStep && state.calStep > 0) buzz(25, 160)
-                        game = state
-                        offerPage()
-                    }
-                }
-            }
+            override fun onMessage(text: String) = hear(number, text)
         }
         serving = pages.page
-        server = GameServer(PORTS, ::loadWebFile, listener).also { it.start() }
+        link = GameServer(PORTS, ::loadWebFile, listener).also { it.start() }
     }
 
-    /** Applies an update from a server thread on the main thread, unless the service has stopped. */
-    private fun onServer(update: () -> Unit) {
+    /** What a game page says, by whichever link. On that link's own thread. */
+    private fun hear(number: Int, text: String) {
+        if (number != linkNumber) return
+        // The page's messages are short and all but flat. A long one is not the page's,
+        // and parsing deeply nested JSON from a stranger could overflow the stack.
+        if (text.length > MAX_MESSAGE_CHARS) return
+        val message = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            return
+        }
+        when (message.optString("t")) {
+            "hit" -> {
+                lastPlayAt = SystemClock.elapsedRealtime()
+                buzzForHit(message.optDouble("p"))
+            }
+            "point" -> buzzForPoint(message.optBoolean("won"))
+            "cal" -> {
+                val made = Calibration.canonical(message.optJSONObject("v")) ?: return
+                lastPlayAt = SystemClock.elapsedRealtime()
+                buzzTwice()         // the last position was taken, and that is all of them
+                onLink(number) { keepCalibration(made) }
+            }
+            "games" -> {
+                val listed = readGames(message.optJSONArray("v"))
+                onLink(number) { games = listed }
+            }
+            "state" -> onLink(number) {
+                val state = readState(message)
+                // A calibration position was taken: say so in the hand that is holding it out.
+                if (state.calStep > game.calStep && state.calStep > 0) buzz(25, 160)
+                game = state
+                offerPage()
+            }
+        }
+    }
+
+    /** Applies an update from a link's thread on the main thread, unless that link or the service has ended. */
+    private fun onLink(number: Int, update: () -> Unit) {
         main.post {
-            if (alive) {
+            if (alive && number == linkNumber) {
                 update()
                 onChange?.invoke()
             }
@@ -478,9 +565,9 @@ class PaddleService : Service() {
     /** Has a TV that shows the menu change to a newer page. A round is not cut short for it. */
     private fun offerPage() {
         val page = pages.page ?: return
-        if (game.game != MENU || page === serving) return
+        if (room != null || game.game != MENU || page === serving) return
         serving = page
-        server?.broadcast(Protocol.page(page.version))
+        link?.broadcast(Protocol.page(page.version))
     }
 
     private fun buzzForHit(power: Double) {
@@ -514,6 +601,10 @@ class PaddleService : Service() {
         private const val CHANNEL = "paddle"
         private const val NOTIFICATION_ID = 1
         private const val CALIBRATION_KEY = "v"
+        private const val ROOM_KEY = "address"
+        private const val ROOM_ID_KEY = "id"
+        private const val ROOM_AT_KEY = "at"
+        private const val ROOM_KEPT_MS = 10 * 60_000L       // as long as the site keeps a room nobody is in
         private const val PAGE_RETRY_MS = 5000L
         private val PORTS = 8080..8089
         const val TENNIS = "tennis"
@@ -565,6 +656,8 @@ class PaddleService : Service() {
             grip = message.optBoolean("grip"),
             calStep = message.optInt("cal", -1),
             testStep = message.optInt("test", -1),
+            rival = message.text("rival"),
+            watching = message.optBoolean("watching"),
         )
 
         /**
