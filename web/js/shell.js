@@ -26,11 +26,18 @@
 //                 {t:'point', won}   a point, or a round, has ended
 //                 {t:'cal', v: calibration}   a calibration has just been made, for the phone to keep
 //
-// With the page on the web (online/) there is no app to serve it: phones then come in by a room code,
-// up to two of them, and PS.openRoom (online/public/js/room.js) stands in for the socket. Every phone is
-// a player of its own (makePlayer). One of them leads: whoever chose the game plays it, if it is for one.
-// To the state a phone is sent, a room adds  player: 1 or 2, watching: a game for one is on, and it is
-// the other's.
+// Every phone is a player of its own (makePlayer), and there may be two. One of them leads: whoever chose
+// the game plays it, if it is for one. To the state a phone is sent belong  player: 1 or 2, and
+// watching: a game for one is on, and it is the other's.
+//
+// The app that serves this page is player 1, and passes on what a second phone with the app says that
+// has come in by the code of the invite (GameServer.kt). On the same socket, then:
+//   2text                              from, or to, player 2: the above
+//   !{t:'room', code}                  from the server itself: the code to come in by
+//   !{t:'peer', slot: 2, here}         ... player 2 has come, or gone
+//
+// With the page on the web (online/) there is no app to serve it: both phones then come in by a room
+// code, and PS.openRoom (online/public/js/room.js) stands in for the socket.
 //
 // What a game gets (ctx), and what it gives back from create(ctx):
 //   ctx.canvas, ctx.g              the canvas and its 2D context
@@ -39,7 +46,8 @@
 //                                  the leading player's: another one when the lead changes hands
 //   ctx.duo()                      the two players, when two phones are here and give their motion; else
 //                                  null. Of each: slot, controller, input, connected(), ready() (and aimed)
-//   ctx.room, ctx.comeBack         phones come in by a room code; what to tell a player whose phone has gone
+//   ctx.room, ctx.comeBack         the page is on the web; what to tell a player whose phone has gone
+//   ctx.forTwo()                   a second phone is here, or could come in
 //   ctx.mode()                     who is playing: null (nobody yet), 'phone', 'keys' or 'auto'
 //   ctx.phoneActive()              ... a phone, and its motion is arriving;  phoneReady(): and aimed
 //   ctx.input                      where the player points and the action button (games.js)
@@ -85,6 +93,7 @@
   var mode = 'auto' in params ? 'auto' : (PS.solo ? 'keys' : null);
   var socket = null;
   var room = null;                // the room the phones come into, for a page on the web
+  var invite = null;              // the way in for a second phone, for a page that the app serves
   var active = null;              // the menu, or the game that is on
   var current = null;             // ... its id; null for the menu
   var tuneToasts = false;         // show a setting that the phone changes
@@ -96,6 +105,8 @@
   // One phone and who holds it.
   function makePlayer(slot) {
     var controller = new PS.Controller();
+    // Their own settings, over those that hold for everyone.
+    controller.tuning = Object.create(PS.TUNING);
     return {
       slot: slot, controller: controller,
       here: false,                // it is linked to this page
@@ -103,7 +114,6 @@
       act: false,                 // its action button is down
       pressed: null,              // a press no frame has seen yet: 'phone', 'key' or 'mouse'
       calText: 'null',            // the calibration in use, as it sent it
-      tunes: {},                  // its settings
       lastState: '',              // what it was last told
       connected: function () { return controller.connected(performance.now()); },
       // A phone that was put away may stay linked for a while, but gives no motion.
@@ -111,16 +121,19 @@
       ready: function () { return this.present() && controller.aimed; }
     };
   }
-  var players = PS.openRoom ? [makePlayer(0), makePlayer(1)] : [makePlayer(0)];
+  var players = [makePlayer(0), makePlayer(1)];
   var lead = players[0];
 
   function phoneActive() { return mode === 'phone' && lead.connected(); }
   function phoneReady() { return phoneActive() && lead.controller.aimed; }
 
-  function applyTune(key, value) {
-    if (tunedHere[key] || PS.TUNING[key] === value || !PS.tune(key, value)) return false;
-    return true;
+  // Whether that made a difference.
+  function applyTune(player, key, value) {
+    var tuning = player.controller.tuning;
+    return !tunedHere[key] && tuning[key] !== value && PS.tune(key, value, tuning);
   }
+
+  function bothHere() { return players[0].here && players[1].here; }
 
   // Hands the lead over: the game and the menu are the leading player's from here on.
   function setLead(player) {
@@ -128,7 +141,6 @@
     lead = player;
     ctx.controller = player.controller;
     ctx.input = player.input;
-    for (var key in player.tunes) if (Object.prototype.hasOwnProperty.call(player.tunes, key)) applyTune(key, player.tunes[key]);
   }
 
   function setMode(to) {
@@ -147,9 +159,9 @@
   function linked() { return room || (!!socket && socket.readyState === 1); }
 
   function send(obj, player) {
-    var text = JSON.stringify(obj);
-    if (room) room.send((player || lead).slot, text);
-    else if (linked()) socket.send(text);
+    var text = JSON.stringify(obj), slot = (player || lead).slot;
+    if (room) room.send(slot, text);
+    else if (linked()) socket.send(slot ? '2' + text : text);
   }
 
   // A button held as the link went is not held for ever.
@@ -185,6 +197,18 @@
     else if (m.t === 'cmd') onCommand(m, player);
   }
 
+  // What comes from the app that serves this page.
+  function onApp(text) {
+    if (text[0] === '2') { onText(text.slice(1), players[1]); return; }
+    if (text[0] !== '!') { onText(text, players[0]); return; }
+    var m;
+    try { m = JSON.parse(text.slice(1)); } catch (err) { return; }
+    if (m.t === 'room') {
+      invite = invite || PS.makeInvite();
+      invite.draw(location.protocol + '//' + location.host + '/pad', String(m.code));
+    } else if (m.t === 'peer' && m.slot === 2) (m.here ? onLinked : onUnlinked)(players[1]);
+  }
+
   function connect() {
     if (PS.openRoom) {
       room = ctx.room = PS.openRoom({
@@ -204,10 +228,10 @@
     }
     socket = ws;
     ws.onopen = function () { onLinked(players[0]); };
-    ws.onmessage = function (e) { onText(e.data, players[0]); };
+    ws.onmessage = function (e) { onApp(e.data); };
     ws.onclose = function () {
       if (socket === ws) socket = null;
-      onUnlinked(players[0]);
+      players.forEach(onUnlinked);
       setTimeout(connect, 1000);
     };
   }
@@ -235,13 +259,12 @@
   function onCommand(m, player) {
     var now = performance.now();
     if (m.c === 'app') {
-      if (room) return;           // it was not from a phone that this page came
+      if (room || player.slot) return;      // it was not from that phone that this page came
       // The app has got a newer page since this one was loaded: change to that.
       if (appId !== null && m.v !== appId) location.reload();
       appId = m.v;
     } else if (m.c === 'tune') {
-      player.tunes[m.k] = m.v;
-      if (player === lead && applyTune(m.k, m.v) && tuneToasts) say(m.k + ' ' + m.v);
+      if (applyTune(player, m.k, m.v) && tuneToasts) say((bothHere() ? 'Player ' + (player.slot + 1) + ': ' : '') + m.k + ' ' + m.v);
     } else if (m.c === 'menu') {
       setLead(player);
       show(null);
@@ -254,7 +277,7 @@
       if (m.v && !player.act) player.pressed = 'phone';
       player.act = !!m.v;
     } else {
-      if (m.c === 'recenter') say(room ? 'Player ' + (player.slot + 1) + ' recentered' : 'Recentered');
+      if (m.c === 'recenter') say(room || bothHere() ? 'Player ' + (player.slot + 1) + ' recentered' : 'Recentered');
       else if (m.c === 'cal') m.changed = useCalibration(m.v, player);
       // A new round takes in whoever is here: the second player who has come since the last one
       // began, or the one who is left of two.
@@ -293,7 +316,7 @@
   function readInput(player, dt, now) {
     var input = player.input, controller = player.controller, byPhone = mode === 'phone' && player.connected();
     if (byPhone) {
-      var at = controller.aimed ? PS.pointAt(controller.tip) : { x: 0, y: 0 };
+      var at = controller.aimed ? PS.pointAt(controller.tip, controller.tuning) : { x: 0, y: 0 };
       var blend = 1 - Math.exp(-dt / POINT_SMOOTH);
       input.x += (at.x - input.x) * blend;
       input.y += (at.y - input.y) * blend;
@@ -478,8 +501,9 @@
     if (room) room.show(!current, players);
     else {
       setFlag('link', 'hidden', !!ctx.solo, setHidden);
-      setText('link', live ? 'Phone connected' : (mode === 'phone' ? 'Phone disconnected' : 'Waiting for phone'));
+      setText('link', live ? (players[0].present() && players[1].present() ? '2 phones connected' : 'Phone connected') : (mode === 'phone' ? 'Phone disconnected' : 'Waiting for phone'));
       setFlag('link', 'on', live, toggleClass('on'));
+      if (invite) invite.show(!current && players[0].here && !players[1].here, 'Player 2: scan with the app');
     }
     setFlag('touch-games', 'hidden', !current, setHidden);
     setFlag('touch-pause', 'hidden', !current || mode !== 'keys', setHidden);
@@ -507,12 +531,10 @@
       var s = active.state ? active.state(player) : {};
       s.t = 'state';
       s.game = current || 'menu';
-      if (room) {
-        s.player = player.slot + 1;
-        s.watching = !!current && !plays(player);
-        // Its buttons would do nothing, and its hand is not in the game.
-        if (s.watching) { s.action = ''; s.sides = s.grip = false; }
-      }
+      s.player = player.slot + 1;
+      s.watching = !!current && !plays(player);
+      // Its buttons would do nothing, and its hand is not in the game.
+      if (s.watching) { s.action = ''; s.sides = s.grip = false; }
       var text = JSON.stringify(s);
       if (text === player.lastState) return;
       player.lastState = text;
@@ -535,8 +557,9 @@
     canvas: canvas, g: g, params: params, controller: lead.controller, sound: sound, input: lead.input,
     room: null, comeBack: '',
     solo: !!PS.solo,              // this very phone is all there is: nobody is waited for
-    duo: function () { return mode === 'phone' && players.length > 1 && players[0].present() && players[1].present() ? players : null; },
+    duo: function () { return mode === 'phone' && players[0].present() && players[1].present() ? players : null; },
     players: function () { return players; },
+    forTwo: function () { return !!room || !!invite; },
     mode: function () { return mode; },
     phoneActive: phoneActive, phoneReady: phoneReady,
     send: send,

@@ -32,8 +32,9 @@
 
   // `cal`: the calibration in use (PS.readCalibration), or null. `rng`: 0..1, for tests.
   // `paddle`: where the paddle is as the test begins, if known.
-  function RangeTest(cal, rng, paddle) {
+  function RangeTest(cal, rng, paddle, tuning) {
     var i;
+    this.tuning = tuning || PS.TUNING;
     this.cal = cal || null;
     this.rng = rng || Math.random;
     this._ready = cal ? cal.c : PLAIN_READY;
@@ -64,7 +65,7 @@
 
   // Where the paddle settles for a phone turned so that its top edge points along `tip`.
   RangeTest.prototype._spot = function (tip) {
-    return PS.keepInReach((this.cal ? PS.settleSpot(this.cal, tip) : PS.armPosition(tip)).slice());
+    return PS.keepInReach((this.cal ? PS.settleSpot(this.cal, tip) : PS.armPosition(tip, this.tuning)).slice());
   };
 
   // The spot for a phone turned `far` of the way along reach i, with `share` of that along reach j
@@ -139,7 +140,7 @@
     this.waited += dt;
     var off = pos ? v3.len(v3.sub(pos, this.target)) : Infinity;
     if (off < this.nearest) this.nearest = off;
-    if (this.near === null && off < PS.TUNING.hitRadius) this.near = this.waited;
+    if (this.near === null && off < this.tuning.hitRadius) this.near = this.waited;
     // Leaving the spot for a moment (a tremble at its edge) costs a little of the hold, not all of it.
     this.hold = off < NEAR ? this.hold + dt : Math.max(0, this.hold - 2 * dt);
     var reached = this.hold >= HOLD;

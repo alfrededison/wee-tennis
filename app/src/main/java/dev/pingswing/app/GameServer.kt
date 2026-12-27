@@ -19,6 +19,11 @@ import kotlin.concurrent.withLock
  * The phone's side of the link to the TV: a tiny HTTP server that hands out the game page, and a
  * WebSocket endpoint (/ws) that streams motion to every open page and receives their messages.
  *
+ * A second phone can come in, by the room code [code], which the page shows: at /ws/<code>, where it is
+ * told what a room of the web site would tell it (online/src/worker.js), so that [RoomLink] does for both.
+ * It is player 2. What it and the pages say to each other is passed on, with a "2" before it on the pages'
+ * side; what starts with a "!" there is this server's own (see shell.js).
+ *
  * Plain JVM code (no Android classes) so it can be tested on the build machine.
  *
  * @param ports tried in order until one binds
@@ -26,6 +31,7 @@ import kotlin.concurrent.withLock
  */
 class GameServer(
     private val ports: IntRange,
+    private val code: String,
     private val loadFile: (String) -> ByteArray?,
     private val listener: Listener,
 ) : Link {
@@ -34,6 +40,9 @@ class GameServer(
         fun onStarted(port: Int)
         fun onFailed(error: IOException)
         fun onDisplaysChanged(count: Int)
+
+        /** A second phone has come in, or has gone. Called in that order, and so must not wait for anything. */
+        fun onGuest(here: Boolean) {}
         fun onMessage(text: String)
 
         /** What a page that has just connected is told before anything else. */
@@ -46,7 +55,10 @@ class GameServer(
     private val threads = Executors.newCachedThreadPool { task ->
         Thread(task, "game-server").apply { isDaemon = true }
     }
-    private val displays = CopyOnWriteArrayList<Display>()
+    private val displays = CopyOnWriteArrayList<Peer>()
+    /** The second phone. Changes, as the displays do, under [room]: each has to be told of the other. */
+    private var guest: Guest? = null
+    private val room = Any()
     private val slots = Semaphore(MAX_CONNECTIONS)
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var stopped = false
@@ -59,18 +71,14 @@ class GameServer(
         stopped = true
         serverSocket?.closeQuietly()
         displays.forEach { it.close() }
+        synchronized(room) { guest }?.peer?.close()
         threads.shutdownNow()
     }
 
-    /**
-     * Sends a text message to every connected page. Of the [droppable] messages (motion) only the
-     * last second's wait for a link that has stalled, and then go out together: a jump is a quarter
-     * of a second of samples, and is not seen in the first and the last of them.
-     */
     override fun broadcast(text: String, droppable: Boolean) {
         if (displays.isEmpty()) return
         val frame = WebSocketCodec.text(text)
-        displays.forEach { it.send(frame, droppable) }
+        displays.forEach { it.send(frame, if (droppable) MINE else null) }
     }
 
     private fun acceptLoop() {
@@ -165,6 +173,7 @@ class GameServer(
         }
         var path = request.path.substringBefore('?').substringBefore('#')
         if (path == "/") path = "/index.html"
+        if (path == "/pad") path = "/pad.html"          // as the web site has it
         val safe = path.startsWith("/") && !path.contains("..") && !path.contains('\\') && !path.contains("//")
         val body = if (safe) loadFile(path.removePrefix("/")) else null
         if (body == null) {
@@ -193,7 +202,9 @@ class GameServer(
         // page that opened the socket, and it has to be this server.
         val origin = request.headers["origin"]
         val sameOrigin = origin == null || origin.substringAfter("://") == request.headers["host"]
-        if (key == null || request.path.substringBefore('?') != "/ws" || !sameOrigin) {
+        val path = request.path.substringBefore('?')
+        val guestId = if (path.startsWith("/ws/")) GUEST_ID.find(request.path.substringAfter('?', ""))?.groupValues?.get(1) else null
+        if (key == null || (path != "/ws" && guestId == null) || !sameOrigin) {
             respond(socket, "403 Forbidden", "text/plain", "Forbidden".toByteArray(), true)
             return
         }
@@ -205,30 +216,114 @@ class GameServer(
             write(accept.toByteArray(Charsets.ISO_8859_1))
             flush()
         }
-        socket.soTimeout = 0        // the page only talks when something changes
+        if (guestId != null) serveGuest(socket, input, path.removePrefix("/ws/"), guestId) else servePage(socket, input)
+    }
 
-        val display = Display(socket)
-        try {
-            threads.execute(display::writeLoop)
-        } catch (e: RejectedExecutionException) {      // stop() got there first
-            return
+    private fun servePage(socket: Socket, input: InputStream) {
+        socket.soTimeout = 0        // the page only talks when something changes
+        val display = open(socket) ?: return
+        synchronized(room) {
+            displays += display
+            for (text in listener.welcome()) display.say(text)
+            display.say("!{\"t\":\"room\",\"code\":\"$code\"}")
+            guest?.let {
+                display.say(peer(true))
+                it.peer.say(screen(true))           // it has to greet this page too
+            }
         }
-        displays += display
-        for (text in listener.welcome()) display.send(WebSocketCodec.text(text), false)
         listener.onDisplaysChanged(displays.size)
         try {
-            while (true) {
-                val frame = WebSocketCodec.readFrame(input) ?: break
-                when (frame.opcode) {
-                    WebSocketCodec.TEXT -> deliver(String(frame.payload, Charsets.UTF_8))
-                    WebSocketCodec.PING -> display.send(WebSocketCodec.encode(WebSocketCodec.PONG, frame.payload), false)
-                    WebSocketCodec.CLOSE -> break
+            listen(input, display) { text ->
+                // Only this server itself speaks to the guest with a "!".
+                if (!text.startsWith("2")) deliver(text)
+                else if (!text.startsWith("2!")) synchronized(room) { guest }?.peer?.say(text.substring(1))
+            }
+        } finally {
+            synchronized(room) {
+                displays -= display
+                if (displays.isEmpty()) guest?.peer?.say(screen(false))
+            }
+            display.close()
+            listener.onDisplaysChanged(displays.size)
+        }
+    }
+
+    private fun serveGuest(socket: Socket, input: InputStream, by: String, id: String) {
+        val peer = open(socket) ?: return
+        val me = Guest(id, peer)
+        val refusal = synchronized(room) {
+            val other = guest
+            when {
+                by != code -> RoomLink.NO_ROOM
+                other != null && other.id != id -> RoomLink.FULL
+                else -> {
+                    other?.peer?.close()            // the same phone, which has connected anew
+                    guest = me
+                    peer.say("!{\"t\":\"welcome\",\"slot\":2}")
+                    peer.say(screen(displays.isNotEmpty()))
+                    displays.forEach { it.say(peer(true)) }
+                    listener.onGuest(true)
+                    0
+                }
+            }
+        }
+        if (refusal != 0) {
+            peer.send(WebSocketCodec.encode(WebSocketCodec.CLOSE, byteArrayOf((refusal shr 8).toByte(), refusal.toByte())))
+            // It closes its end when it has read that. Closing this one now could lose it on the way.
+            socket.soTimeout = REFUSED_MS
+            try {
+                listen(input, peer) {}
+            } finally {
+                peer.close()
+            }
+            return
+        }
+        try {
+            socket.soTimeout = QUIET_MS             // it says "ping" every few seconds
+            listen(input, peer) { text ->
+                if (text == "ping") {
+                    peer.say("pong")
+                } else {
+                    val frame = WebSocketCodec.text("2$text")
+                    val stream = if (text.startsWith(MOTION)) THEIRS else null
+                    displays.forEach { it.send(frame, stream) }
                 }
             }
         } finally {
-            displays -= display
-            display.close()
-            listener.onDisplaysChanged(displays.size)
+            synchronized(room) {
+                if (guest === me) {                 // and not the same phone, connected anew
+                    guest = null
+                    displays.forEach { it.say(peer(false)) }
+                    listener.onGuest(false)
+                }
+            }
+            peer.close()
+        }
+    }
+
+    private fun screen(here: Boolean) = "!{\"t\":\"screen\",\"here\":$here}"
+    private fun peer(here: Boolean) = "!{\"t\":\"peer\",\"slot\":2,\"here\":$here}"
+
+    /** Gets a socket ready to be sent to. Null if the server is stopping. */
+    private fun open(socket: Socket): Peer? {
+        val peer = Peer(socket)
+        try {
+            threads.execute(peer::writeLoop)
+        } catch (e: RejectedExecutionException) {      // stop() got there first
+            return null
+        }
+        return peer
+    }
+
+    /** Hands on the texts that come from [peer] until it closes. */
+    private inline fun listen(input: InputStream, peer: Peer, onText: (String) -> Unit) {
+        while (true) {
+            val frame = WebSocketCodec.readFrame(input) ?: break
+            when (frame.opcode) {
+                WebSocketCodec.TEXT -> onText(String(frame.payload, Charsets.UTF_8))
+                WebSocketCodec.PING -> peer.send(WebSocketCodec.encode(WebSocketCodec.PONG, frame.payload))
+                WebSocketCodec.CLOSE -> break
+            }
         }
     }
 
@@ -242,20 +337,25 @@ class GameServer(
         }
     }
 
-    /** One open game page. Frames are written by its own thread so a stalled TV blocks nobody. */
-    private class Display(private val socket: Socket) {
+    private class Guest(val id: String, val peer: Peer)
+
+    /** One open game page, or the second phone. Frames are written by its own thread so a stalled TV blocks nobody. */
+    private class Peer(private val socket: Socket) {
         private val lock = ReentrantLock()
         private val ready = lock.newCondition()
         private val reliable = ArrayDeque<ByteArray>()
-        private val motion = ArrayDeque<ByteArray>()
+        private val motion = List(2) { ArrayDeque<ByteArray>() }    // of each phone
         private var open = true
 
-        fun send(frame: ByteArray, droppable: Boolean) {
+        fun say(text: String) = send(WebSocketCodec.text(text))
+
+        /** With a [stream] ([MINE] or [THEIRS]: a phone's motion) it is droppable: see [Link.broadcast]. */
+        fun send(frame: ByteArray, stream: Int? = null) {
             lock.withLock {
                 if (!open) return
-                if (droppable) {
-                    if (motion.size >= MAX_MOTION) motion.removeFirst()
-                    motion.addLast(frame)
+                if (stream != null) {
+                    if (motion[stream].size >= Link.MAX_MOTION) motion[stream].removeFirst()
+                    motion[stream].addLast(frame)
                 } else if (reliable.size < MAX_QUEUED) reliable.addLast(frame)
                 ready.signal()
             }
@@ -266,10 +366,10 @@ class GameServer(
                 val out = socket.getOutputStream()
                 while (true) {
                     val batch = lock.withLock {
-                        while (open && reliable.isEmpty() && motion.isEmpty()) ready.await()
+                        while (open && reliable.isEmpty() && motion.all { it.isEmpty() }) ready.await()
                         if (!open) return
                         val all = ByteArrayOutputStream()
-                        for (queue in listOf(reliable, motion)) {
+                        for (queue in listOf(reliable) + motion) {
                             queue.forEach { all.write(it, 0, it.size) }
                             queue.clear()
                         }
@@ -333,8 +433,13 @@ class GameServer(
         const val REQUEST_TIMEOUT_MS = 10_000
         const val MAX_HEADER_BYTES = 16 * 1024
         const val MAX_QUEUED = 256
-        const val MAX_MOTION = 100          // samples: a second of them
         const val MAX_CONNECTIONS = 16
+        const val QUIET_MS = 15_000
+        const val REFUSED_MS = 2000
+        const val MINE = 0
+        const val THEIRS = 1
+        const val MOTION = "{\"t\":\"m\","         // Protocol.motion
+        val GUEST_ID = Regex("(?:^|&)id=([a-z0-9]{16,40})(?:&|$)")
 
         /**
          * Whether a request's Host header is the address the connection arrived on. A browser

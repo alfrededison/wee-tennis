@@ -93,8 +93,8 @@
 
   // Where a phone whose top edge points along `tip` (unit vector, game frame) is pointing on the
   // screen: x, y in -1..1, the middle being straight at the screen and level.
-  PS.pointAt = function (tip) {
-    var k = (PS.TUNING && PS.TUNING.pointer) || 1;
+  PS.pointAt = function (tip, tuning) {
+    var k = (tuning || PS.TUNING || {}).pointer || 1;
     var yaw = Math.atan2(tip[0], -tip[2]), pitch = Math.asin(clamp(tip[1], -1, 1));
     return { x: clamp(yaw * k / AIM_YAW, -1, 1), y: clamp(pitch * k / AIM_PITCH, -1, 1) };
   };
@@ -123,10 +123,12 @@
   //   heading  the direction the player called "towards the screen" with the last Recenter, radians in
   //          the phone's own world. One that has changed by an angle means that everything above is
   //          turned about y by as much from here on
+  //   tuning   the player's settings (PS.TUNING's keys); left out, those
   PS.motionOf = function (controller, t, dt) {
     return {
       t: t, dt: dt, q: controller.q, tip: controller.tip, face: quat.rotate(controller.q, [0, 0, 1]),
-      omega: controller.omega, accel: controller.accel, heading: controller.heading
+      omega: controller.omega, accel: controller.accel, heading: controller.heading,
+      tuning: controller.tuning
     };
   };
 

@@ -25,7 +25,8 @@
 
   // How the phone drives the paddle, and the pointer. The phone app has a Settings screen for these (its sliders
   // are described by ../tuning.json, which must list the same keys and values), and any of them
-  // can also be set from the address, e.g. ?tune=translation:2,feed:0.
+  // can also be set from the address, e.g. ?tune=translation:2,feed:0. These are what everything starts
+  // from; each player's own are on top of them, in their controller's `tuning` (shell.js).
   PS.TUNING = {
     translation: 1.6,     // gain on the phone's own (accelerometer-sensed) movement
     offsetMemory: 0.8,    // seconds over which summed velocity is trusted as movement
@@ -46,11 +47,11 @@
     shake: 1.0            // Splash Run: scales how hard a shake has to be to squirt (lower: softer)
   };
 
-  // Sets one of them, if it is one and the value is a sane number. Returns whether it did.
-  PS.tune = function (key, value) {
+  // Sets one of them, there or in `tuning`, if it is one and the value is a sane number. Returns whether it did.
+  PS.tune = function (key, value, tuning) {
     if (!Object.prototype.hasOwnProperty.call(PS.TUNING, key)) return false;
     if (typeof value !== 'number' || !isFinite(value) || value < 0 || value > 50) return false;
-    PS.TUNING[key] = value;
+    (tuning || PS.TUNING)[key] = value;
     return true;
   };
 
@@ -311,20 +312,20 @@
     }
     return best;
   }
-  function feedOf(level, towards) {
-    return towards ? clamp((level.feed || 0) * PS.TUNING.feed, 0, 1) : 0;
+  function feedOf(level, towards, tuning) {
+    return towards ? clamp((level.feed || 0) * (tuning || PS.TUNING).feed, 0, 1) : 0;
   }
 
   // The bot's return, given where it meets the ball (world frame in, world frame out). With
   // `towards` (world frame: where the player holds the paddle) the shot is played to that point
-  // as far as the level's `feed` says, and placed freely for the rest.
-  PS.aiShot = function (p0World, level, rng, towards) {
+  // as far as the level's `feed` and that player's say, and placed freely for the rest.
+  PS.aiShot = function (p0World, level, rng, towards, tuning) {
     var p0 = PS.flip(p0World);
     var tx = (rng() * 2 - 1) * level.spread + gauss(rng) * level.sigma;
     var tz = -(lerp(0.55, 1.05, rng()) + gauss(rng) * level.sigma * 1.3);
     var T = lerp(level.tSlow, level.tFast, rng());
     var spin = (rng() - 0.35) * 0.7;
-    var feed = feedOf(level, towards);
+    var feed = feedOf(level, towards, tuning);
     if (feed > 0) {
       spin *= 1 - feed;
       var to = shotThrough(p0, PS.flip(towards), level, spin);
@@ -339,10 +340,10 @@
     return { v: PS.flip(v), spin: spin };
   };
 
-  PS.aiServe = function (p0World, rng, level, towards) {
+  PS.aiServe = function (p0World, rng, level, towards, tuning) {
     var p0 = PS.flip(p0World);
     var aim = (rng() * 2 - 1) * 0.18, power = lerp(0.2, 0.8, rng());
-    var feed = feedOf(level || {}, towards);
+    var feed = feedOf(level || {}, towards, tuning);
     if (feed > 0) {
       var P = PS.flip(towards);
       aim = lerp(aim, Math.atan2(P[0] - p0[0], p0[2] - P[2]), feed);

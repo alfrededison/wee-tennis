@@ -143,6 +143,7 @@
     if (this._t !== undefined && Math.abs(s.t - this._t) >= LOST) this.reset();
     this._t = s.t;
     if (!(dt > 0 && dt <= MAX_STEP)) return got;
+    this._tuning = s.tuning || PS.TUNING;
     var a = s.accel, w = s.omega;
     if (!w || !isFinite(w[0] + w[1] + w[2])) w = null;
     this._leaning(q, up, w, dt, practice);
@@ -156,7 +157,7 @@
   };
 
   Body.prototype._jogging = function (a, t, dt) {
-    var need = JOG * (PS.TUNING.jog > 0 ? PS.TUNING.jog : 1), least = JOG_LET_UP * need;
+    var need = JOG * (this._tuning.jog > 0 ? this._tuning.jog : 1), least = JOG_LET_UP * need;
     var w = this._pushes, i, most = 0, low = G;
     var side = JOG_SIDE * Math.sqrt(a[0] * a[0] + a[2] * a[2]);
     w.push({ t: t, push: Math.sqrt(a[1] * a[1] + side * side), level: 0, up: a[1] * dt });
@@ -201,14 +202,14 @@
       this._up = towards(this._up, up, 1 - Math.exp(-dt / UPRIGHT_LEARN));
     }
     this.tilt += (now - this.tilt) * (1 - Math.exp(-dt / LEAN_SMOOTH));
-    var most = Math.max(LEAN_FREE + 1, PS.TUNING.lean), over = Math.abs(this.tilt) / DEG - LEAN_FREE;
+    var most = Math.max(LEAN_FREE + 1, this._tuning.lean), over = Math.abs(this.tilt) / DEG - LEAN_FREE;
     this.lean = over <= 0 ? 0 : (this.tilt < 0 ? -1 : 1) * Math.min(1, over / (most - LEAN_FREE));
     this._stuck = Math.abs(this.lean) === 1 && this.lean === was ? this._stuck + dt : 0;
   };
 
   Body.prototype._shaking = function (a, t) {
     var size = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), d = this._dir;
-    if (size < SHAKE * PS.TUNING.shake) return false;
+    if (size < SHAKE * this._tuning.shake) return false;
     var same = d ? (a[0] * d[0] + a[1] * d[1] + a[2] * d[2]) / size : 1;
     if (d && same < -0.3) this._back = true;
     if (t - this._shookAt > SHAKE_NEW) this._back = true;

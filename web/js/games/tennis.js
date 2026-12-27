@@ -1,6 +1,7 @@
 // Table tennis, as one of the library's games: the match, its HUD, calibrating and the range
 // test. With two phones here the two play each other, each seeing the table from their own end on
-// half of the screen; else it is against the bot. The shell (shell.js) owns the link to the phone and passes on what this needs of it.
+// half of the screen; else it is against the bot. The shell (shell.js) owns the link to the phone and
+// passes on what this needs of it.
 //
 // From the phone it takes  {t:'cmd', c:'pause'|'restart'|'level'|'recenter', v?}
 //                          {t:'cmd', c:'calibrate'}   start calibrating, or stop if under way
@@ -230,7 +231,7 @@
           // One thing at a time: the calibration goes on.
         } else if (aimed) {
           busy = who;
-          rangeTest = new PS.RangeTest(seats[who].controller.cal, null, seats[who].controller.pos);
+          rangeTest = new PS.RangeTest(seats[who].controller.cal, null, seats[who].controller.pos, seats[who].controller.tuning);
           noticeUntil = 0;
           if (rangeTest.done()) {
             endRangeTest();

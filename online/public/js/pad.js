@@ -31,11 +31,12 @@
   function now() { return performance.timeOrigin + performance.now(); }
 
   var link = PS.directLink(function (m) { if (socket) socket.send(JSON.stringify(m)); });
+  var queue = new PS.MotionQueue();
   var motion = new PS.PhoneMotion(function (sample) {
-    if (!socket || !screenHere) return;
-    var text = PS.motionText(sample, heading);
-    if (link.up()) { link.send(text); calls = 0; } else {
-      socket.sendNow(text);
+    if (!socket || !screenHere) { queue.clear(); return; }
+    var direct = link.up();
+    queue.send(PS.motionText(sample, heading), direct ? link : socket);
+    if (direct) calls = 0; else {
       // Through the room for now; every so often the direct way is tried again.
       if (!link.busy() && calls < CALLS && sample.ts - calledAt > CALL_AGAIN_MS) call();
     }

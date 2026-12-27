@@ -10,7 +10,13 @@ const UNFIX = quat.conj(FLAT);
 
 // The phone's end of the page's WebSocket: just enough of the protocol for short text messages.
 function phoneSocket(server) {
-  const phone = { socket: null, got: [], send(obj) { if (this.socket) this.socket.write(frame(JSON.stringify(obj))); } };
+  const phone = {
+    socket: null,
+    got: [],                      // what the page said to it
+    gotSecond: [],                // ... and to a second phone (see shell.js)
+    sendText(text) { if (this.socket) this.socket.write(frame(text)); },
+    send(obj) { this.sendText(JSON.stringify(obj)); },
+  };
   function frame(text) {
     const body = Buffer.from(text);
     const head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]);
@@ -30,7 +36,10 @@ function phoneSocket(server) {
         if (pending.length < at + 4 + len) return;
         const mask = pending.subarray(at, at + 4), body = Buffer.from(pending.subarray(at + 4, at + 4 + len));
         for (let i = 0; i < len; i++) body[i] ^= mask[i % 4];
-        if ((pending[0] & 15) === 1) { try { phone.got.push(JSON.parse(body.toString())); } catch (e) { /* not the page's */ } }
+        if ((pending[0] & 15) === 1) {
+          const text = body.toString(), second = text[0] === '2';
+          try { (second ? phone.gotSecond : phone.got).push(JSON.parse(second ? text.slice(1) : text)); } catch (e) { /* not the page's */ }
+        }
         pending = pending.subarray(at + 4 + len);
       }
     });

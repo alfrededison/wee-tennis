@@ -28,14 +28,16 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /**
  * The paddle itself: serves the game page to the TV, streams the phone's motion to it, and buzzes
- * when the paddle meets the ball. Or it goes into a room of the web site ([join]), whose screen has the
- * page from there: then it serves none. It is a foreground service so that all of this carries on with
+ * when the paddle meets the ball. Or it goes into a room ([join]), of the web site or of another phone
+ * nearby, whose screen has the page from there: then it serves none. It is a foreground service so that all of this carries on with
  * the phone's screen off; [MainActivity] is only its face.
  */
 class PaddleService : Service() {
@@ -76,7 +78,7 @@ class PaddleService : Service() {
         val testStep: Int = -1,
         /** Table tennis against another person: what the page calls them. Empty against the bot. */
         val rival: String = "",
-        /** In a room: another player is at a game for one, and this phone only looks on. */
+        /** Another player is at a game for one, and this phone only looks on. */
         val watching: Boolean = false,
     ) {
         /** Table tennis, or a page from before there were other games. */
@@ -154,10 +156,20 @@ class PaddleService : Service() {
         private set
     var game = GameState()
         private set
+    /** A second phone has come in to the page that this one serves. */
+    var guest = false
+        private set
+    /**
+     * Until when a calibration that the player has asked for may be made (elapsedRealtime): a while after
+     * the last sign of it. The link may well go and come back meanwhile, and the TV carries on.
+     */
+    private var calibrationUntil = 0L
+    /** Until when this app's scanner may be what covers the controller screen (elapsedRealtime). */
+    private var scanningUntil = 0L
     /** The room this phone is in, or null: then it serves the page itself. */
     var room: RoomAddress? = null
         private set
-    /** Which player it is there, 1 or 2; 0 while the room is not connected. */
+    /** Which player it is there, 1 or 2; 0 while the room is not connected. With its own page it is the first. */
     var player = 0
         private set
     /** Why the last room was left without the player's doing (a string), until [takeRoomComplaint]. */
@@ -193,6 +205,11 @@ class PaddleService : Service() {
     // screen is still not showing. Looked at shortly after the screen stops showing, and again
     // whenever the phone is woken or unlocked.
     private val leftCheck = Runnable {
+        val scanning = scanningUntil - SystemClock.elapsedRealtime()
+        if (!watched && scanning > 0) {
+            checkIfLeftSoon(scanning)
+            return@Runnable
+        }
         val unlocked = !getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (!watched && unlocked && getSystemService(PowerManager::class.java).isInteractive) stopSelf()
     }
@@ -233,7 +250,7 @@ class PaddleService : Service() {
         val kept = roomPrefs()
         val recent = System.currentTimeMillis() - kept.getLong(ROOM_AT_KEY, 0) in 0..ROOM_KEPT_MS
         val address = if (recent) RoomAddress.parse(kept.getString(ROOM_KEY, null)) else null
-        if (address != null) enter(address, kept.getString(ROOM_ID_KEY, null) ?: newRoomId()) else startServer()
+        if (address != null) enter(address, kept.getString(ROOM_ID_KEY, null) ?: newRoomId(), known = true) else startServer()
         pages.refresh()
         sensors.start()
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
@@ -283,11 +300,19 @@ class PaddleService : Service() {
     fun setWatched(showing: Boolean) {
         watched = showing
         lastPlayAt = SystemClock.elapsedRealtime()
+        if (showing) scanningUntil = 0
         if (showing) main.removeCallbacks(leftCheck) else checkIfLeftSoon(LEFT_CHECK_MS)
+    }
+
+    /** The scanner is about to cover the controller screen, which is not the player leaving; or it is done. */
+    fun setScanning(on: Boolean) {
+        scanningUntil = if (on) SystemClock.elapsedRealtime() + SCAN_MS else 0
     }
 
     fun command(name: String, value: String? = null) {
         if (displays == 0) return
+        // Or, with one under way, it is being called off.
+        if (name == "calibrate") calibrationUntil = if (game.calStep < 0) SystemClock.elapsedRealtime() + CALIBRATION_MS else 0
         link?.broadcast(Protocol.command(name, value))
     }
 
@@ -402,12 +427,18 @@ class PaddleService : Service() {
             }
     }
 
-    /** Goes into a room of the web site. The phone's own server is not needed there, and stops. */
+    /** Goes into a room. The phone's own server is not needed there, and stops. */
     fun join(address: RoomAddress) {
+        // The code on this phone's own TV, which is for the second player's: going there would end it.
+        if (address.nearby && address.code == CODE && (port == 0 || address.site.endsWith(":$port"))) {
+            roomComplaint = R.string.toast_room_own
+            onChange?.invoke()
+            return
+        }
         val id = newRoomId()
         roomPrefs().edit().putString(ROOM_KEY, address.toString()).putString(ROOM_ID_KEY, id)
             .putLong(ROOM_AT_KEY, System.currentTimeMillis()).apply()
-        enter(address, id)
+        enter(address, id, known = false)
         onChange?.invoke()
     }
 
@@ -432,6 +463,8 @@ class PaddleService : Service() {
         link = null
         room = null
         player = 0
+        guest = false
+        calibrationUntil = 0
         port = 0
         serverError = false
         setDisplays(0)
@@ -447,7 +480,7 @@ class PaddleService : Service() {
         }
     }
 
-    private fun enter(address: RoomAddress, id: String) {
+    private fun enter(address: RoomAddress, id: String, known: Boolean) {
         val number = unlink()
         room = address
         val listener = object : RoomLink.Listener {
@@ -466,11 +499,12 @@ class PaddleService : Service() {
                 leaveRoom()
             }
         }
-        link = RoomLink(address, id, listener).also { it.start() }
+        link = RoomLink(address, id, listener, known).also { it.start() }
     }
 
     private fun startServer() {
         val number = unlink()
+        player = 1
         val listener = object : GameServer.Listener {
             override fun onStarted(port: Int) = onLink(number) { this@PaddleService.port = port }
             override fun onFailed(error: IOException) = onLink(number) {
@@ -478,6 +512,7 @@ class PaddleService : Service() {
                 this@PaddleService.port = 0
             }
             override fun onDisplaysChanged(count: Int) = onLink(number) { setDisplays(count) }
+            override fun onGuest(here: Boolean) = onLink(number) { guest = here }
 
             // A page that has just connected knows none of the player's settings, and may be one
             // left open since before the app got a newer one.
@@ -491,7 +526,7 @@ class PaddleService : Service() {
             override fun onMessage(text: String) = hear(number, text)
         }
         serving = pages.page
-        link = GameServer(PORTS, ::loadWebFile, listener).also { it.start() }
+        link = GameServer(PORTS, CODE, ::loadWebFile, listener).also { it.start() }
     }
 
     /** What a game page says, by whichever link. On that link's own thread. */
@@ -513,9 +548,15 @@ class PaddleService : Service() {
             "point" -> buzzForPoint(message.optBoolean("won"))
             "cal" -> {
                 val made = Calibration.canonical(message.optJSONObject("v")) ?: return
-                lastPlayAt = SystemClock.elapsedRealtime()
-                buzzTwice()         // the last position was taken, and that is all of them
-                onLink(number) { keepCalibration(made) }
+                onLink(number) {
+                    // Whoever has the page, it is the player's to say that theirs is to be replaced.
+                    val now = SystemClock.elapsedRealtime()
+                    if (now >= calibrationUntil) return@onLink
+                    calibrationUntil = 0
+                    lastPlayAt = now
+                    buzzTwice()     // the last position was taken, and that is all of them
+                    keepCalibration(made)
+                }
             }
             "games" -> {
                 val listed = readGames(message.optJSONArray("v"))
@@ -525,6 +566,8 @@ class PaddleService : Service() {
                 val state = readState(message)
                 // A calibration position was taken: say so in the hand that is holding it out.
                 if (state.calStep > game.calStep && state.calStep > 0) buzz(25, 160)
+                val now = SystemClock.elapsedRealtime()
+                if (state.calStep >= 0 && now < calibrationUntil) calibrationUntil = now + CALIBRATION_MS
                 game = state
                 offerPage()
             }
@@ -607,6 +650,8 @@ class PaddleService : Service() {
         private const val ROOM_KEPT_MS = 10 * 60_000L       // as long as the site keeps a room nobody is in
         private const val PAGE_RETRY_MS = 5000L
         private val PORTS = 8080..8089
+        // The same for as long as the app is running, for a second phone that comes back.
+        private val CODE = String.format(Locale.ROOT, "%06d", SecureRandom().nextInt(1_000_000))
         const val TENNIS = "tennis"
         const val MENU = "menu"
         val LEVELS = listOf("easy", "normal", "hard")
@@ -620,6 +665,8 @@ class PaddleService : Service() {
         private const val NO_PLAY_STOP_MS = 10 * 60_000L
         private const val LEFT_CHECK_MS = 1500L
         private const val FIRST_LEFT_CHECK_MS = 5000L
+        private const val SCAN_MS = 2 * 60_000L
+        private const val CALIBRATION_MS = 2 * 60_000L          // the page waits 30 s for each position
         private const val MAX_AWAKE_MS = 3 * 60 * 60_000L
 
         /** A text of the page's, or "" if it has none: shown on the phone, so never a long one. */

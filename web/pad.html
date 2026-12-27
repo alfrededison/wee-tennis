@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- Where the QR code on the TV leads a phone that did not scan it with the app. (The web site has a
+     controller in this place, online/public/pad.html. Here there can be none: a browser gives a phone's
+     motion to a page with https:// only.) -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ping Swing: second player</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; min-height: 100vh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; justify-content: center;
+    background: #0b1026; color: #a9b8dc; font: 18px/1.5 system-ui, sans-serif; text-align: center; }
+  h1 { margin: 0; color: #ffb347; }
+  a { display: block; margin: 24px auto; padding: 22px 36px; border-radius: 14px; background: #ffb347; color: #1a1206; font-size: 24px; font-weight: 800; text-decoration: none; }
+</style>
+</head>
+<body>
+<h1>Ping Swing</h1>
+<p>To play here as the second player, this phone needs the Ping Swing app too.</p>
+<a id="app" href="#">Join with the app</a>
+<p>Or open the app, tap <b>Join room</b> and scan the code on the TV.</p>
+<script>
+  document.getElementById('app').href = 'pingswing://join?room=' + encodeURIComponent(location.href);
+</script>
+</body>
+</html>

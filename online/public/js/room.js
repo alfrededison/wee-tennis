@@ -60,7 +60,6 @@
       onRefused: function (why) {
         if (why === 4409 && tries++ < 5) {
           code = newCode();
-          drawn = '';
           socket = PS.openSocket(this);
         } else refused = why;
       }
@@ -68,24 +67,8 @@
 
     // ---- the code on the screen ----
 
-    var box = document.createElement('div');
-    box.id = 'room';
-    box.innerHTML = '<div id="room-qr"></div><div><div id="room-how">Play with your phone</div>' +
-      '<div id="room-code"></div><div id="room-where"></div></div>';
-    document.body.appendChild(box);
-    var link = $('link'), drawn = '', shown = '';
+    var invite = PS.makeInvite(), link = $('link'), shown = '';
     var pad = new URL('pad', location.href.split(/[?#]/)[0]).href;
-
-    function draw() {
-      if (drawn === code) return;
-      drawn = code;
-      $('room-code').textContent = code.slice(0, 3) + ' ' + code.slice(3);
-      $('room-where').textContent = pad.replace(/^https?:\/\//, '');
-      var qr = window.qrcode(0, 'M');
-      qr.addData(pad + '#' + code);
-      qr.make();
-      $('room-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
-    }
 
     var room = {
       send: function (slot, text) { socket.send((slot + 1) + text); },
@@ -93,24 +76,18 @@
       direct: function (slot) { return links[slot].up(); },
       // Called every frame: the code large in the menu while a phone could still come in, small elsewhere.
       show: function (menu, players) {
-        draw();
+        invite.draw(pad, code);
         var names = players.map(function (p, i) { return here[i] ? 'P' + (i + 1) + ' \u2713' : ''; }).filter(Boolean).join('  ');
         var text = refused === 4000 ? 'This room is open in another tab' : (refused ? 'No room could be opened: reload the page'
-          : (!up ? 'Connecting\u2026' : 'Room ' + $('room-code').textContent + (names ? '  \u00b7  ' + names : '')));
+          : (!up ? 'Connecting\u2026' : 'Room ' + PS.spokenCode(code) + (names ? '  \u00b7  ' + names : '')));
         var big = up && menu && !(here[0] && here[1]), state = text + big;
         if (state === shown) return;
         shown = state;
         link.textContent = text;
         link.classList[names && up ? 'add' : 'remove']('on');
-        box.hidden = !big;
-        $('room-how').textContent = here[0] || here[1] ? 'Room for a second player' : 'Play with your phone';
+        invite.show(big, here[0] || here[1] ? 'Room for a second player' : 'Play with your phone');
       }
     };
     return room;
   };
-
-  var style = document.createElement('link');
-  style.rel = 'stylesheet';
-  style.href = 'room.css';
-  document.head.appendChild(style);
 })();

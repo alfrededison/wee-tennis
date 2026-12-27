@@ -128,3 +128,32 @@ test('only the server\'s flick tosses the ball', () => {
     assert.ok(v3.len(v3.sub(game._seen(game.hand(server), game.ball.p), PS.serveSpot(PS.PADDLE_REST))) < 0.2, 'in front of who serves');
   }
 });
+
+test('the settings are each player\'s own', () => {
+  const own = (over) => Object.assign(Object.create(PS.TUNING), over);
+  const still = (tuning) => ({ pos: PS.PADDLE_REST.slice(), q: PS.poseFromAim(0, 0), spin: 0, tuning });
+  // How hard a swing has to be, and how near the ball has to come.
+  const game = new PS.Game({ versus: true });
+  game.startMatch();
+  for (let i = 0; i < 2; i++) game.update(1 / 60, { ...still(own({ powerSpeed: 6, hitRadius: 0.4 })), vel: [0, 0, -1.5] }, { ...still(), vel: [0, 0, -1.5] });
+  assert.ok(Math.abs(game._hitPower(game.player) - 0.25) < 0.02 && Math.abs(game._hitPower(game.rival) - 0.5) < 0.02);
+  assert.equal(game.player.tuning.hitRadius, 0.4);
+  assert.equal(game.rival.tuning.hitRadius, PS.TUNING.hitRadius);
+  // How much the ball comes to whoever it is played to.
+  for (const who of SIDES) {
+    const spread = (feed) => {
+      const at = [0.5, -0.5].map((yaw) => {
+        const g = new PS.Game({ level: 'easy', versus: true });
+        g.startMatch();
+        const other = SIDES[1 - SIDES.indexOf(who)], wait = still(own({ feed })), hit = { ...still(own({ feed: 1 - feed })), q: PS.poseFromAim(yaw, 0) };
+        for (let i = 0; i < 60; i++) g.update(1 / 60, who === 'player' ? hit : wait, who === 'player' ? wait : hit);
+        g.phase = 'rally';
+        g.ball.p = g._seen(g.hand(who), [0, T.H + 0.25, 1.5]);
+        g._playerHit(0.4, g.hand(who));
+        return g._seen(g.hand(other), PS.predict(g.ball, 3, (b) => g._seen(g.hand(other), b.p)[2] >= PS.PADDLE_REST[2]).p)[0];
+      });
+      return Math.abs(at[0] - at[1]);
+    };
+    assert.ok(spread(1) < 0.7 * spread(0), `${who}: ${spread(1)} ${spread(0)}`);
+  }
+});

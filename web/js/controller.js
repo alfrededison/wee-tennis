@@ -64,8 +64,8 @@
 
   // Where the paddle settles for a phone whose top edge points along `tip` (unit vector, game
   // frame). Pointing straight at the screen is PS.PADDLE_REST.
-  PS.armPosition = function (tip) {
-    var o = PS.ARM_PIVOT, k = PS.TUNING;
+  PS.armPosition = function (tip, tuning) {
+    var o = PS.ARM_PIVOT, k = tuning || PS.TUNING;
     return [o[0] + k.reachX * tip[0], o[1] + k.reachY * tip[1], o[2] + k.reachZ * tip[2]];
   };
 
@@ -83,6 +83,7 @@
   }
 
   function Controller() {
+    this.tuning = PS.TUNING;         // the player's settings
     this.q = quat.identity();        // paddle orientation in the game frame
     this.aimed = false;              // the player has said where the screen is (Recenter)
     this.cal = null;                 // the player's calibration (PS.readCalibration), if any
@@ -148,8 +149,8 @@
     var tip = quat.rotate(this.q, [0, 1, 0]);
     // A calibration is of directions relative to the screen: no use until the phone is aimed.
     var cal = this.aimed ? this.cal : null;
-    var arm = cal ? PS.settleSpot(cal, tip) : PS.armPosition(tip);
-    var v = this.velocity, o = this.offset, k = PS.TUNING, i;
+    var arm = cal ? PS.settleSpot(cal, tip) : PS.armPosition(tip, this.tuning);
+    var v = this.velocity, o = this.offset, k = this.tuning, i;
     var sw = this.sweep, shift = o;                  // shift: what is added to the settling spot
     this.tip = tip;
     var felt = finite3(m.a) ? m.a : null, stopped = false;
@@ -231,12 +232,13 @@
   // When the stream has stalled (`now` well past the last sample) the paddle stays where it was
   // last seen, but nothing is known of its speed any more: the swing it was in must not go on
   // counting.
+  // With it come the player's settings, which say what it takes to hit the ball.
   Controller.prototype.control = function (now) {
     var stalled = now - this.lastAt > STALLED_MS;
     return {
       pos: this.pos, q: this.q, vel: stalled ? [0, 0, 0] : this.velocity,
       shown: stalled ? [0, 0, 0] : this.shown,
-      spin: stalled ? 0 : this.speed, jumps: this.jumps
+      spin: stalled ? 0 : this.speed, jumps: this.jumps, tuning: this.tuning
     };
   };
 

@@ -97,7 +97,7 @@
     if (ctx.solo) return 'Tap a game to play it here';
     if (mode === 'phone') {
       if (!ctx.phoneActive()) return ctx.comeBack || 'Phone disconnected: open the Ping Swing app again';
-      if (!ctx.controller.aimed && ctx.room) return 'Point your phone here and tap RECENTER';
+      if (!ctx.controller.aimed && ctx.forTwo()) return 'Point your phone here and tap RECENTER';
       if (!ctx.controller.aimed) return 'Point your phone at this screen and tap RECENTER, or pick from Games on the phone';
       if (ctx.duo && ctx.duo()) return 'Point a phone at a game and tap PLAY. Those marked 2P are for you both';
       return 'Point your phone at a game and tap PLAY';
@@ -180,7 +180,7 @@
       g.fillRect(x, y, w, artH);
     }
 
-    if (def.duo && this.ctx.room) {
+    if (def.duo && this.ctx.forTwo()) {
       roundRect(g, x + w - 66, y + 12, 54, 34, 17);
       g.fillStyle = PS.PLAYER_COLOURS[1];
       g.fill();

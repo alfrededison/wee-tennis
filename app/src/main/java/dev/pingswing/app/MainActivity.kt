@@ -38,7 +38,8 @@ import java.util.Locale
 /**
  * The controller screen: Recenter, the action button of the game that is on, the list of games,
  * the game buttons, the score, the address for the TV, Calibrate, Test range and the settings. Its Join
- * room takes the phone into a room of the web site instead, by the QR code that the screen there shows.
+ * room takes the phone into a room of the web site, or to the page of another phone, instead: by the QR
+ * code that the screen there shows.
  * The paddle itself lives in [PaddleService], which keeps going with the screen off.
  */
 class MainActivity : Activity() {
@@ -317,12 +318,14 @@ class MainActivity : Activity() {
             .setPrompt(getString(R.string.room_scan))
             .setBeepEnabled(false)
             .setOrientationLocked(true)         // upright, as the manifest has it
+        paddle?.setScanning(true)
         startActivityForResult(scan.createScanIntent(this), SCAN)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != SCAN) return
+        paddle?.setScanning(false)
         val text = ScanIntentResult.parseActivityResult(resultCode, data).contents ?: return       // called off
         val address = RoomAddress.parse(text)
         if (address == null) {
@@ -334,8 +337,8 @@ class MainActivity : Activity() {
     }
 
     /**
-     * The controller page of the web site hands its room over with pingswing://join?room=<its address>. Any
-     * page could, so the player is asked first: who is in a room gets the phone's motion.
+     * The page that a room's QR code leads a browser to hands the room over with
+     * pingswing://join?room=<its address>. Any page could, so the player is asked first: who is in a room gets the phone's motion.
      */
     private fun takeLink(intent: Intent) {
         val link = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.isHierarchical } ?: return
@@ -507,11 +510,15 @@ class MainActivity : Activity() {
         address.text = room?.spoken ?: url ?: getString(
             if (serverError) R.string.address_failed else if (pageMissing) R.string.address_no_page else R.string.address_none
         )
-        addressLabel.text = if (room == null) getString(R.string.address_label) else getString(R.string.room_label, room.host)
-        steps.setText(if (room == null) R.string.steps else R.string.steps_room)
+        addressLabel.text = when {
+            room == null -> getString(R.string.address_label)
+            room.nearby -> getString(R.string.room_label_nearby)
+            else -> getString(R.string.room_label, room.host)
+        }
+        steps.setText(if (room == null) R.string.steps else if (room.nearby) R.string.steps_room_nearby else R.string.steps_room)
         roomButton.setText(if (room == null) R.string.room_join else R.string.room_leave)
         status.text = when {
-            room == null -> getString(if (connected) R.string.status_connected else R.string.status_waiting)
+            room == null -> getString(if (!connected) R.string.status_waiting else if (p?.guest == true) R.string.status_two else R.string.status_connected)
             p.player > 0 -> getString(R.string.status_player, p.player)
             else -> getString(R.string.status_connecting)
         }
@@ -528,7 +535,7 @@ class MainActivity : Activity() {
         // What the TV is waiting for comes first; then what the game that is on has to say.
         val waitingFor = when {
             p != null && !p.sensorsAvailable -> R.string.hint_no_sensor
-            room != null && p.player == 0 -> R.string.hint_room_connecting
+            room != null && p.player == 0 -> if (room.nearby) R.string.hint_room_connecting_nearby else R.string.hint_room_connecting
             room != null && !connected -> R.string.hint_room_waiting
             room == null && pageMissing && !serverError -> pageHint(p)
             room == null && url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network

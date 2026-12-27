@@ -422,7 +422,7 @@
     }
     if (this._thrown) return null;
     var turnedOver = a && this._felt < Math.min(LEVER_MIN * this._spun, FELT_ENOUGH * this._for);
-    var ease = clamp(Number(PS.TUNING && PS.TUNING.bowl) || 1, 0.2, 4), speed;
+    var ease = clamp(Number((s.tuning || PS.TUNING || {}).bowl) || 1, 0.2, 4), speed;
     if (this.back < BACK_MIN) {
       var push = this._v[0] * sm - this._v[2] * cm;
       this._push = Math.max(this._push, push);

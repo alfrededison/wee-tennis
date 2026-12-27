@@ -753,3 +753,20 @@ test('a real player told when to: every jump is seen soon after take-off, out of
   assert.ok(o.filter((x) => x.t > 1 && x.t < 17.5).every((x) => x.running), 'she stopped while he jogged');
   for (const [from, to] of [[19.3, 23.3], [25.2, 27.3], [29.2, 31.3]]) assert.ok(!o.some((x) => x.t > from && x.t < to && x.running), `she ran while he stood, at ${from} to ${to} s`);
 });
+
+test('the sliders are those of the player whose phone it is', () => {
+  // A trembling hand and a lean of 14 degrees, the same for both.
+  const does = (over) => {
+    const body = new PS.SplashRun.Body(), tuning = Object.assign(Object.create(PS.TUNING), over);
+    let ran = 0;
+    for (let i = 0; i < 400; i++) {
+      const t = i / 100, a = 3 * Math.sin(2 * Math.PI * 3 * t), lean = i < 100 ? 0 : 14 * DEG;
+      body.feed({ t, dt: 0.01, q: PS.quat.fromAxisAngle([0, 0, 1], -lean), omega: [1, 0, 0], accel: [0, a, 0], tuning }, false);
+      if (body.running) ran++;
+    }
+    return { ran, shakes: body.shakes, lean: Math.abs(body.lean) };
+  };
+  const soft = does({ jog: 0.4, shake: 0.3, lean: 14 }), hard = does({ jog: 2, shake: 2, lean: 40 });
+  assert.ok(soft.ran > 200 && soft.shakes > 3 && soft.lean > 0.95, JSON.stringify(soft));
+  assert.ok(hard.ran === 0 && hard.shakes === 0 && hard.lean < 0.5, JSON.stringify(hard));
+});

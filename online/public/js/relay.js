@@ -7,6 +7,20 @@
   var PING_MS = 5000, DEAD_MS = 14000;
   var ICE = [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }];
 
+  var MAX_WAITING = 2000;         // bytes given to a link that it has not sent yet; with more it is not idle
+  var MAX_MOTION = 60;            // samples: a second of them
+
+  // A phone's motion on its way to a link, a socket or a direct one. While that has stalled the last
+  // second of it waits here, and goes out when it is back: a jump is a quarter of a second of samples,
+  // and is not seen in the first and the last of them. Each sample sends on what waits before it.
+  PS.MotionQueue = function () { this.waiting = []; };
+  PS.MotionQueue.prototype.send = function (text, link) {
+    if (this.waiting.length >= MAX_MOTION) this.waiting.shift();
+    this.waiting.push(text);
+    while (this.waiting.length && link.idle()) link.send(this.waiting.shift());
+  };
+  PS.MotionQueue.prototype.clear = function () { this.waiting = []; };
+
   // A secret of this page's, or a room code: random enough not to be guessed.
   PS.randomText = function (length, letters) {
     var bytes = new Uint8Array(length), text = '';
@@ -80,8 +94,7 @@
     open();
     return {
       send: function (text) { if (ws && ws.readyState === 1) ws.send(text); },
-      // For what is worth nothing late: not added to what already waits to go out.
-      sendNow: function (text) { if (ws && ws.readyState === 1 && ws.bufferedAmount < 2000) ws.send(text); },
+      idle: function () { return !!ws && ws.readyState === 1 && ws.bufferedAmount < MAX_WAITING; },
       hurry: function () { resting = false; wait = 500; if (!ws) open(); },
       // Out of the room until hurry() is called.
       rest: function () { resting = true; clearTimeout(timer); cut(); },
@@ -156,8 +169,8 @@
       },
       up: function () { return !!channel && channel.readyState === 'open' && pc.connectionState === 'connected'; },
       busy: function () { return !!pc && (pc.connectionState === 'new' || pc.connectionState === 'connecting'); },
+      idle: function () { return !!channel && channel.readyState === 'open' && channel.bufferedAmount < MAX_WAITING; },
       send: function (text) {
-        if (channel.bufferedAmount > 2000) return;
         try { channel.send(text); } catch (e) { drop(); }
       },
       drop: drop

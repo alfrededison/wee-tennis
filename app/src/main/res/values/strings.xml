@@ -4,6 +4,7 @@
 
     <string name="status_waiting">Waiting for the TV</string>
     <string name="status_connected">TV connected</string>
+    <string name="status_two">TV connected · 2 players</string>
 
     <string name="recenter">RECENTER</string>
     <string name="recenter_how">Point the top of the phone at the TV, then tap</string>
@@ -53,25 +54,29 @@
     <string name="address_none">Not connected</string>
     <string name="address_no_page">No games yet</string>
     <string name="address_failed">Server not running</string>
-    <string name="steps">The phone and the TV must be on the same Wi‑Fi.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
+    <string name="steps">The phone and the TV must be on the same Wi‑Fi.\nA second player\'s app joins by the QR code on the TV.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
 
-    <!-- In a room of the web site, where the TV has the page from there and there may be two phones -->
+    <!-- In a room: of the web site, or ("nearby") of another phone whose app has the page -->
     <string name="room_join">Join room</string>
     <string name="room_leave">Leave room</string>
     <string name="room_scan">Point the camera at the QR code on the TV or PC</string>
     <string name="room_ask">Join room %1$s?</string>
     <string name="room_ask_site">This phone becomes a controller for the screen in that room, by way of %1$s.</string>
     <string name="room_label">In a room of %1$s</string>
+    <string name="room_label_nearby">With the other phone\'s TV</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_player">Player %1$d</string>
     <string name="hint_room_connecting">Connecting to the room. This takes the internet: to play without it, tap Leave room.</string>
+    <string name="hint_room_connecting_nearby">Connecting to the other phone. Both have to be on the same Wi‑Fi, with the app open.</string>
     <string name="hint_room_waiting">Waiting for the screen: is the game page still open there?</string>
     <string name="hint_watching">Player %1$d is playing. Pick a game marked 2P to play together.</string>
     <string name="steps_room">The phone and the TV can be on different networks.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
+    <string name="steps_room_nearby">Both phones and the TV must be on the same Wi‑Fi.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
     <string name="toast_not_a_room">That is no room of Ping Swing. Scan the QR code the game page shows on the TV or PC.</string>
     <string name="toast_room_gone">That room is not there any more. Scan the code on the TV again.</string>
+    <string name="toast_room_own">That code is for the second player. This phone is already Player 1 on that TV.</string>
     <string name="toast_room_full">Two players are in that room already.</string>
-    <string name="toast_room_no_site">That site has no rooms of Ping Swing.</string>
+    <string name="toast_room_no_site">There are no rooms of Ping Swing at that address.</string>
     <string name="toast_room_closed">The room closed the connection.</string>
 
     <string name="calibrate">Calibrate</string>

@@ -20,10 +20,12 @@ Android phone is the paddle, the pointer and the button.
 
 - The **phone app** reads its motion sensors, runs a small web server, and streams the motion
   over Wi‑Fi. Nothing is installed on the TV.
+- A **second phone** with the app can join in by the QR code on the TV, and play against the first:
+  see [Two players](#two-players).
 - The **games** are not in the app: it downloads them from the web site and keeps them, so the internet is
   needed the first time only. Each time it is opened it looks for newer ones.
-- Or the app **joins a room** of the web site by its QR code, and serves nothing: see
-  [On the web](#on-the-web-no-app-a-room-code-two-players).
+- The app can also **join a room** of the web site by its QR code, and then serves nothing: see
+  [On the web](#on-the-web-no-app-a-room-code).
 - The **TV or PC** opens the address shown on the phone in its browser. That page shows the
   games to pick from, draws the one that is on and runs all of its logic (physics, rules, the bot).
 
@@ -31,6 +33,8 @@ Android phone is the paddle, the pointer and the button.
 phone (app)  ── http://<phone>:8080 ──▶  TV / PC browser (game page)
    sensors   ── WebSocket /ws: motion, buttons ──▶
              ◀── the games there are, the score, "the paddle hit the ball" (the phone buzzes)
+
+second phone (app)  ── WebSocket /ws/<code>: the same, passed on by the first ──▶  phone (app)
 ```
 
 ## Playing
@@ -146,16 +150,13 @@ ball and the arrow keys angle its face.
 
 Add `?auto` to the address to watch a demo of a game, e.g. `http://<phone>:8080/?auto#tennis`.
 
-## On the web: no app, a room code, two players
+## Two players
 
-`online/` puts the same games on a web site, for two players and for phones on which nothing is
-installed (an iPhone too):
+The first player's app serves the page as ever. While the menu is on the TV, a QR code is in its corner:
 
-1. Open the site on the TV or PC. It shows a six-digit room code and a QR code.
-2. On the phone scan the QR code, or open `<site>/pad` and type the code. Tap **JOIN** and allow the
-   motion sensors. The phone is now the controller, with the buttons of the app.
-   With the app, tap **Join room** and scan the same QR code (or tap *Join with it* on that page).
-3. A second phone comes in with the same code. The games marked **2P** are then for both:
+1. On the second phone, on the same Wi-Fi, open Ping Swing, tap **Join room** and scan that code. (Scanned
+   with the phone's own camera, it leads to a page with a button that opens the app.)
+2. Aim it with **Recenter** too, and pick a game. Those marked **2P** are for both:
 
 | | |
 | --- | --- |
@@ -166,19 +167,33 @@ installed (an iPhone too):
 In all but table tennis both start out with the same traffic, presents and penalties, and the higher score
 wins. Splash Run is for one: whoever picks it plays. A player who comes in while a round is on taps
 **New game** to join in; when one has gone or locked their phone, the other taps it to play on alone.
+(With the app a phone may be locked: it goes on. **Leave room** is the way out.)
 
 In table tennis each sees the table from their own end, on half of the screen. A ball goes the way it
 is aimed, but is drawn towards where the other player holds the paddle: a lot on Easy, little on
-Hard, by the same measure as the bot's (the Settings slider for how much the ball comes to you is the
-one of the player who opened the game). How hard it is hit, and whether it goes long or into the net, is
-left as it was. Each player calibrates for themselves.
+Hard, by the same measure as the bot's. How hard it is hit, and whether it goes long or into the net, is
+left as it was. Each player has their own calibration and their own Settings.
+
+The second phone needs the app: a browser gives a phone's motion only to a page with `https://`, which one
+served by a phone is not. For phones without the app there is the web site.
+
+## On the web: no app, a room code
+
+`online/` puts the same games on a web site, for one player or two, and for phones on which nothing is
+installed (an iPhone too):
+
+1. Open the site on the TV or PC. It shows a six-digit room code and a QR code.
+2. On the phone scan the QR code, or open `<site>/pad` and type the code. Tap **JOIN** and allow the
+   motion sensors. The phone is now the controller, with the buttons of the app.
+   With the app, tap **Join room** and scan the same QR code (or tap *Join with it* on that page).
+3. A second phone comes in with the same code, and the games are for both as [above](#two-players).
 
 With no TV or PC at hand, the site can also be played on the phone itself, by touch.
 
 The app is still the better controller, in a room too: it goes on with the phone's screen off, reads the
 sensors about 100 times a second (a browser gives about 60), has the volume keys and always buzzes (an
-iPhone's browser cannot). Out of a room it works as before: it serves the page itself, over Wi-Fi and
-without the internet, for one player. **Leave room** goes back to that.
+iPhone's browser cannot). Out of a room it serves the page itself, over Wi-Fi and without the internet.
+**Leave room** goes back to that.
 
 The phone and the screen do not have to be on the same Wi-Fi. A browser's motion goes straight from one to
 the other where their networks let it (WebRTC), and through the server where they do not. The app's always
@@ -272,7 +287,7 @@ the menu, the arcade host) and every arcade game played for minutes on end at ea
 node --test tests/web/*.test.js
 ```
 
-The phone's web server, and its link to a room:
+The phone's web server, a second phone that comes in to it, and the link to a room:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -283,6 +298,7 @@ The phone's web server, and its link to a room:
 `tests/e2e/library.js` picks games from the menu with a made-up phone and with the keyboard;
 `tests/e2e/play-game.js <game>` plays an arcade game with the mouse;
 `tests/e2e/move-game.js bowling <output.webm>` plays Bowling by the motion of a made-up phone alone;
+`tests/e2e/two-apps.js` plays with two made-up phones on the page as the app serves it;
 `tests/e2e/room.js` plays with two phones over the web's own server, run on this machine;
 `tests/e2e/phone-link.js` drives the app on an emulator and the page together. All of them need
 Playwright on `NODE_PATH`.
@@ -294,8 +310,9 @@ Playwright on `NODE_PATH`.
 | `app/src/main/java/dev/pingswing/app/` | The phone app: sensors, web server, the service that keeps them running, controller and settings screen |
 | `web/` | The page the TV loads, from the web site or from the app |
 | `app/src/main/java/dev/pingswing/app/PageStore.kt` | Gets that page from the web site for the app, and keeps it |
-| `app/src/main/java/dev/pingswing/app/RoomLink.kt` | The app's place in a room of the web site, in place of its own server (`GameServer.kt`) |
+| `app/src/main/java/dev/pingswing/app/RoomLink.kt` | The app's place in a room, of the web site or of another phone's `GameServer.kt`, in place of its own server |
 | `web/js/shell.js` | The link to the phone, who is playing and with what, the game that is on |
+| `web/js/invite.js` | The QR code for a phone that could still join (drawn by `qrcode.js`, Kazuhiko Arase's, MIT licence) |
 | `online/` | The web site: rooms (`src/worker.js`), the screen's end of one (`public/js/room.js`), the controller for a phone's browser (`public/pad.html`) |
 | `web/js/games.js` | What a game is, where the phone points, the host of the arcade games |
 | `web/js/menu.js` | The cards to pick a game from |
