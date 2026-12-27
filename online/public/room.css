@@ -1,0 +1,52 @@
+/* The room code on the screen, in the corner of the menu that the cards leave free. */
+#room {
+  position: absolute;
+  left: 3vmin;
+  top: 3vmin;
+  display: flex;
+  align-items: center;
+  padding: 1.4vmin;
+  border-radius: 2.4vmin;
+  background: rgba(8, 13, 30, 0.86);
+  border: 0.25vmin solid rgba(255, 207, 102, 0.5);
+}
+
+#room[hidden] {
+  display: none;
+}
+
+#room-qr {
+  width: 16vmin;
+  height: 16vmin;
+  margin-right: 1.6vmin;
+  border-radius: 1.2vmin;
+  background: #fff;
+  overflow: hidden;
+}
+
+#room-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#room-how {
+  font-size: 2.2vmin;
+  font-weight: 600;
+  color: #c7d3f2;
+}
+
+#room-code {
+  margin: 0.4vmin 0;
+  font-size: 5.4vmin;
+  font-weight: 800;
+  letter-spacing: 0.3vmin;
+  color: #ffcf66;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#room-where {
+  font-size: 1.9vmin;
+  color: #a9b8dc;
+}

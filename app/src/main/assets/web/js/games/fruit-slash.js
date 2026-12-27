@@ -1161,6 +1161,7 @@
     controls: 'Flick the phone to sweep through the fruit; never cut a firecracker',
     keys: 'Sweep the mouse quickly through the fruit; never cut a firecracker',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);

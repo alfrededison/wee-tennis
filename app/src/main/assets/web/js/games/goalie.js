@@ -1073,6 +1073,7 @@
     controls: 'Point the phone to move the gloves to the ball',
     keys: 'The mouse moves the gloves',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);

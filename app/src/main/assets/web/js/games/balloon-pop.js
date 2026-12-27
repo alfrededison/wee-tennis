@@ -1196,6 +1196,7 @@
     keys: 'The mouse aims, a click or Space throws a dart',
     action: 'Shoot',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);

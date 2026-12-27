@@ -57,6 +57,7 @@
     var auto = new PS.AutoPlayer();
     var renderer = new PS.Renderer(ctx.canvas);
     var sound = ctx.sound;
+    var press = ctx.solo ? 'Tap' : 'Press Space';
 
     // Who is moving the paddle: null (nobody yet), 'phone', 'keys' (mouse + Space) or 'auto' (demo).
     // The shell decides; onMode() below is told of every change.
@@ -224,7 +225,9 @@
     }
 
     function onMouseDown() {
-      if (mode === 'keys') keys.swingNow(performance.now(), false);
+      if (mode !== 'keys') return;
+      if (ctx.solo && game.phase === 'over') game.startMatch();
+      else keys.swingNow(performance.now(), false);
     }
 
     // ---- HUD -----------------------------------------------------------------------------------
@@ -232,7 +235,7 @@
     function bannerText(now) {
       if (mode === null) return ['Table Tennis', 'Waiting for your phone\u2026'];
       if (mode === 'phone') {
-        if (!controller.connected(now)) return ['Phone disconnected', 'Open the Ping Swing app again to carry on'];
+        if (!controller.connected(now)) return ['Phone disconnected', ctx.comeBack || 'Open the Ping Swing app again to carry on'];
         if (!controller.aimed) return ['Point your phone at this screen', 'then tap RECENTER on the phone'];
         if (calibrator) {
           var step = calibrator.current(), wait = Math.ceil(calibrator.getReady());
@@ -251,8 +254,8 @@
       if (game.paused) return ['Paused', mode === 'phone' ? 'Tap RESUME on the phone' : 'Press P to carry on'];
       if (game.phase === 'serve') {
         if (game.server !== 'player') return ['Bot to serve', ''];
-        if (game.toss) return ['Now hit it', mode === 'keys' ? 'Press Space as the ball comes down' : 'Swing as the ball comes down'];
-        return ['Your serve', mode === 'keys' ? 'Press Space to toss the ball' : 'Flick the phone to toss the ball'];
+        if (game.toss) return ['Now hit it', mode === 'keys' ? press + ' as the ball comes down' : 'Swing as the ball comes down'];
+        return ['Your serve', mode === 'keys' ? press + ' to toss the ball' : 'Flick the phone to toss the ball'];
       }
       if (game.phase === 'point' && game.lastPoint) {
         return POINT_TEXT[game.lastPoint.winner === 'player' ? 'won' : 'lost'][game.lastPoint.reason];
@@ -260,7 +263,7 @@
       if (game.phase === 'over') {
         return [game.winner === 'player' ? 'You win!' : 'The bot wins',
           game.score.player + ' \u2013 ' + game.score.ai + '  \u00b7  ' +
-          (mode === 'phone' ? 'Tap NEW GAME on the phone' : 'Press Enter to play again')];
+          (mode === 'phone' ? 'Tap NEW GAME on the phone' : (ctx.solo ? 'Tap to play again' : 'Press Enter to play again'))];
       }
       return null;
     }
@@ -277,6 +280,7 @@
     function footer() {
       if (mode === null) return 'No phone handy? Press Enter to try it with the mouse and Space bar';
       if (mode === 'keys') return 'Mouse moves the paddle \u00b7 Space swings \u00b7 Shift+Space smashes \u00b7 Arrows angle it \u00b7 P pauses \u00b7 1 2 3 level \u00b7 Esc for the games';
+      if (mode === 'phone' && ctx.room) return 'RECENTER, PAUSE and GAMES are on the phone';
       if (mode === 'phone') return 'Vol+ on the phone recenters \u00b7 Vol\u2212 pauses';
       return 'Demo';
     }

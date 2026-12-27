@@ -20,6 +20,10 @@
 //             touch that comes with a swing, so that the hand around it presses nothing
 //   countIn   seconds a round counts in for (3 when left out): longer where the phone has to be
 //             taken up another way first
+//   duo       how two players, each with a phone, play it against each other; left out, it is for one.
+//             Each has a round of their own, and the higher score wins:
+//             'split'   both at once, side by side
+//             'turns'   one after the other; the round's turns() says when
 //
 // An arcade round is played and drawn in a field of PS.FIELD.W x PS.FIELD.H units (16:9, x to the
 // right, y down, the origin top left), which the host fits to the screen. `play(env)` returns
@@ -32,6 +36,8 @@
 //     motion: function (s, counting),  optional: every motion sample of the phone as it comes,
 //                                    about 100 a second, while the round counts in (counting:
 //                                    true) or is played; none while paused or over. s: PS.motionOf
+//     turns: function () -> number,  only with duo: 'turns': how many turns have been taken in full. One
+//                                    more, and the other player is on
 //     side: function (way),          optional: a side button of the phone went down (way -1: left,
 //                                    1: right) or came up (0; also when the round is paused)
 //     auto: function () -> { px, py, fire }   optional: where a player would point now; plays
@@ -148,6 +154,23 @@
   var AGAIN_MS = 1200;            // a round that has ended takes no press sooner than this
   var DEMO_AGAIN_MS = 4000;       // ... and the demo starts the next one by itself after this
   var NOTICE_MS = 2500;
+  var TURN_MS = 2000;             // how long the screen says whose turn it is
+  var SPLIT_GAP = 6;              // field units around each half of the screen that two players share
+
+  // The same numbers for whoever is given the same seed: two players who race each other start out
+  // with the same traffic, the same presents and the same penalties.
+  PS.seeded = function (seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6d2b79f5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  PS.PLAYER_COLOURS = ['#ffb347', '#5fd4ff'];
 
   function hearts(lives) {
     var text = '', n = Math.min(Math.max(0, Math.round(Number(lives) || 0)), 8);
@@ -155,7 +178,12 @@
     return text;
   }
 
+  function scoreOf(round) { return Math.round(Number(round.score) || 0); }
+
   // Runs one arcade game (a `def` with play()) for the shell: see the ctx in shell.js.
+  //
+  // `rounds` holds one round, or, with two players (`duo`, from ctx.duo()), one for each of them.
+  // `round` is the one that is on: with two who play at once, simply the first.
   function Arcade(def, ctx) {
     this.def = def;
     this.ctx = ctx;
@@ -173,18 +201,51 @@
   Arcade.prototype._bestKey = function () { return 'best.' + this.def.id + '.' + Arcade.level; };
 
   Arcade.prototype._begin = function () {
-    var ctx = this.ctx;
-    this.round = this.def.play(PS.arcadeEnv(Arcade.level, { sound: ctx.sound, buzz: ctx.buzz }));
-    this.countdown = this.def.countIn > 0 ? this.def.countIn : COUNT_IN;
-    this.fedAt = null;              // the phone's time of the last motion sample the round was given
+    var ctx = this.ctx, def = this.def;
+    this.duo = def.duo && ctx.duo ? ctx.duo() : null;
+    if (this.duo) {
+      var seed = Math.floor(Math.random() * 4294967296);
+      this.rounds = this.duo.map(function (player) {
+        return def.play(PS.arcadeEnv(Arcade.level, {
+          sound: ctx.sound, random: PS.seeded(seed), buzz: function (power) { ctx.buzz(power, player); }
+        }));
+      });
+    } else {
+      this.rounds = [def.play(PS.arcadeEnv(Arcade.level, { sound: ctx.sound, buzz: ctx.buzz }))];
+    }
+    this.on = 0;                    // whose turn it is, where they take turns
+    this.round = this.rounds[0];
+    this.taken = this.rounds.map(function () { return 0; });      // the turns each has had
+    this.countdown = def.countIn > 0 ? def.countIn : COUNT_IN;
+    this.fedAt = this.rounds.map(function () { return null; });   // the phone's time of the last motion sample each round was given
     this.endedAt = 0;
     this.newBest = false;
-    this.best = Number(ctx.store.get(this._bestKey())) || 0;
+    this.best = this.duo ? 0 : Number(ctx.store.get(this._bestKey())) || 0;
+  };
+
+  Arcade.prototype._turns = function () { return !!this.duo && this.def.duo === 'turns'; };
+
+  // The round, or both of them, are over.
+  Arcade.prototype._over = function () {
+    return this.rounds.every(function (round) { return round.over; });
+  };
+
+  // Which of the two won: 0 or 1, or -1 when they are level.
+  Arcade.prototype._winner = function () {
+    var a = scoreOf(this.rounds[0]), b = scoreOf(this.rounds[1]);
+    return a === b ? -1 : (a > b ? 0 : 1);
   };
 
   Arcade.prototype._ended = function (now) {
-    var ctx = this.ctx, score = Number(this.round.score) || 0, demo = ctx.mode() === 'auto';
+    var ctx = this.ctx, demo = ctx.mode() === 'auto';
     this.endedAt = now;
+    if (this.duo) {
+      var winner = this._winner();
+      ctx.sound.over(true);
+      this.duo.forEach(function (player, i) { ctx.send({ t: 'point', won: winner !== 1 - i }, player); });
+      return;
+    }
+    var score = Number(this.round.score) || 0;
     this.newBest = !demo && score > this.best;
     if (this.newBest) {
       this.best = score;
@@ -195,66 +256,166 @@
     if (ctx.mode() === 'phone') ctx.send({ t: 'point', won: good });
   };
 
-  // Whoever is playing can play now: a phone has to be there and aimed.
+  // Whoever is playing can play now: a phone has to be there and aimed. Of two, both have to.
   Arcade.prototype._ready = function () {
     var mode = this.ctx.mode();
+    if (this.duo) return this._missing() < 0;
     return mode === 'keys' || mode === 'auto' || (mode === 'phone' && this.ctx.phoneReady());
   };
 
+  // The first of the two players whose phone is not ready to play, or -1.
+  Arcade.prototype._missing = function () {
+    for (var i = 0; i < this.duo.length; i++) if (!this.duo[i].ready()) return i;
+    return -1;
+  };
+
+  // Those who take turns: one more has been taken, and the other is on, unless theirs are all taken.
+  Arcade.prototype._passTurn = function (now) {
+    var turns = this.round.turns ? this.round.turns() : 0, next = 1 - this.on;
+    if (turns <= this.taken[this.on] && !this.round.over) return;
+    this.taken[this.on] = turns;
+    if (this.rounds[next].over) return;
+    if (this.round.side) this.round.side(0);
+    this.on = next;
+    this.round = this.rounds[next];
+    this.fedAt[next] = null;
+    this.notice = { title: 'Player ' + (next + 1), sub: 'Your turn', small: true };
+    this.noticeUntil = now + TURN_MS;
+    this.ctx.buzz(0.6, this.duo[next]);
+  };
+
   Arcade.prototype.frame = function (dt, now) {
-    var ctx = this.ctx, round = this.round, input = ctx.input;
+    var ctx = this.ctx, input = ctx.input, i;
     if (!this._ready() || this.paused) {
       // Nothing moves: the banner says why.
-    } else if (round.over) {
+    } else if (this._over()) {
       var demo = ctx.mode() === 'auto';
-      if (now - this.endedAt >= (demo ? DEMO_AGAIN_MS : AGAIN_MS) && (demo || input.pressed)) this._begin();
+      var pressed = this.duo ? this.duo.some(function (player) { return player.input.pressed; }) : input.pressed;
+      if (now - this.endedAt >= (demo ? DEMO_AGAIN_MS : AGAIN_MS) && (demo || pressed)) this._begin();
     } else if (this.countdown > 0) {
       this.countdown -= dt;
     } else {
-      round.update(dt, input);
-      if (round.over) this._ended(now);
+      if (this._turns()) {
+        this.round.update(dt, this.duo[this.on].input);
+        this._passTurn(now);
+      } else {
+        for (i = 0; i < this.rounds.length; i++) {
+          if (!this.rounds[i].over) this.rounds[i].update(dt, this.duo ? this.duo[i].input : input);
+        }
+      }
+      if (this._over()) this._ended(now);
     }
     ctx.begin();
     try {
-      this.round.draw(ctx.g, now / 1000);
+      if (this.duo && !this._turns()) this._drawSplit(ctx.g, now / 1000);
+      else this.round.draw(ctx.g, now / 1000);
     } finally {
       ctx.end();
     }
     this._hud();
   };
 
+  // Two rounds side by side, each a field of half the size, with its player's name and score over it.
+  Arcade.prototype._drawSplit = function (g, now) {
+    var W = PS.FIELD.W, H = PS.FIELD.H, i, round, x, top = (H - H / 2) / 2;
+    g.fillStyle = '#0b1433';
+    g.fillRect(0, 0, W, H);
+    for (i = 0; i < 2; i++) {
+      round = this.rounds[i];
+      x = i * W / 2;
+      g.save();
+      g.translate(x + SPLIT_GAP, top);
+      g.scale((W / 2 - 2 * SPLIT_GAP) / W, (W / 2 - 2 * SPLIT_GAP) / W);
+      g.beginPath();
+      g.rect(0, 0, W, H);
+      g.clip();
+      round.draw(g, now);
+      g.restore();
+      g.save();
+      if (round.over) {
+        g.fillStyle = 'rgba(6,10,24,0.6)';
+        g.fillRect(x + SPLIT_GAP, top, W / 2 - 2 * SPLIT_GAP, H / 2);
+      }
+      g.textBaseline = 'alphabetic';
+      g.textAlign = 'left';
+      g.fillStyle = PS.PLAYER_COLOURS[i];
+      g.font = PS.font(38, 800);
+      g.fillText('PLAYER ' + (i + 1), x + 40, top - 34);
+      g.fillStyle = '#ff6b5e';
+      g.font = PS.font(34, 700);
+      g.fillText(hearts(round.lives), x + 250, top - 34);
+      g.textAlign = 'right';
+      g.fillStyle = '#fff';
+      g.font = PS.font(72, 800);
+      g.fillText(String(scoreOf(round)), x + W / 2 - 40, top - 26);
+      g.textAlign = 'center';
+      g.fillStyle = '#c7d3f2';
+      g.font = PS.font(28, 700);
+      g.fillText(round.over ? 'Out! Waiting for the other player' : String((round.status && round.status()) || ''), x + W / 4, top + H / 2 + 44);
+      g.restore();
+    }
+    g.fillStyle = 'rgba(255,255,255,0.2)';
+    g.fillRect(W / 2 - 2, top - 90, 4, H / 2 + 160);
+  };
+
   Arcade.prototype._hud = function () {
-    var hud = this.ctx.hud, round = this.round, extra = [];
-    var status = round.status ? round.status() : '';
+    var hud = this.ctx.hud, round = this.round, extra = [], turns = this._turns(), self = this;
+    var status = round.status && (!this.duo || turns) ? round.status() : '';
     if (status) extra.push(String(status));
     extra.push(LEVEL_LABEL[Arcade.level]);
     if (this.best > 0) extra.push('Best ' + this.best);
     hud.setText('arcade-title', this.def.title.toUpperCase());
-    hud.setText('arcade-score', String(Math.round(Number(round.score) || 0)));
+    hud.setText('arcade-score', this.duo ? '' : String(scoreOf(round)));
     hud.setText('arcade-extra', extra.join(' \u00b7 ').toUpperCase());
-    hud.setText('arcade-lives', hearts(round.lives));
+    hud.setText('arcade-lives', this.duo && !turns ? '' : hearts(round.lives));
+    // Taking turns, both scores are in the HUD; side by side, each is over its own half.
+    ['arcade-p1', 'arcade-p2'].forEach(function (id, i) {
+      hud.setText(id, turns ? 'P' + (i + 1) + ' ' + scoreOf(self.rounds[i]) : '');
+      hud.setFlag(id, 'on', turns && self.on === i, hud.toggleClass('on'));
+    });
+  };
+
+  Arcade.prototype._duoBanner = function (now) {
+    var missing = this._missing(), player = 'Player ' + (missing + 1), a = scoreOf(this.rounds[0]), b = scoreOf(this.rounds[1]);
+    if (missing >= 0) {
+      if (!this.duo[missing].connected()) return { title: player + ' has gone', sub: 'Bring the phone back, or tap NEW GAME to play on alone' };
+      return { title: player + ': point your phone at this screen', sub: 'then tap RECENTER on the phone' };
+    }
+    if (this._over()) {
+      var winner = this._winner();
+      return { title: winner < 0 ? 'A draw!' : 'Player ' + (winner + 1) + ' wins!', sub: a + ' \u2013 ' + b + '  \u00b7  Tap NEW GAME for a rematch' };
+    }
+    if (this.paused) return { title: 'Paused', sub: 'Tap RESUME on the phone' };
+    if (this.countdown > 0) {
+      return {
+        title: (this._turns() ? 'Player 1 starts' : this.def.title) + ' \u00b7 ' + Math.ceil(this.countdown),
+        sub: this.def.controls || '', small: true
+      };
+    }
+    return now < this.noticeUntil ? this.notice : null;
   };
 
   Arcade.prototype.banner = function (now) {
     var ctx = this.ctx, def = this.def, round = this.round, mode = ctx.mode();
+    if (this.duo) return this._duoBanner(now);
     if (mode === null) return { title: def.title, sub: 'Waiting for your phone\u2026 or press Enter to play with the mouse' };
     if (mode === 'phone') {
-      if (!ctx.phoneActive()) return { title: 'Phone disconnected', sub: 'Open the Ping Swing app again to carry on' };
+      if (!ctx.phoneActive()) return { title: 'Phone disconnected', sub: ctx.comeBack || 'Open the Ping Swing app again to carry on' };
       if (!ctx.controller.aimed) return { title: 'Point your phone at this screen', sub: 'then tap RECENTER on the phone' };
     }
     if (now < this.noticeUntil) return this.notice;
     if (round.over) {
-      var score = Math.round(Number(round.score) || 0);
       var again = mode === 'phone' ? 'Tap NEW GAME on the phone' + (def.action ? ', or ' + def.action.toUpperCase() : '')
-        : (mode === 'auto' ? 'Demo' : 'Press Enter to play again');
+        : (mode === 'auto' ? 'Demo' : (ctx.solo ? 'Tap to play again' : 'Press Enter to play again'));
       return {
         title: round.won ? 'You win!' : (this.newBest ? 'New best!' : 'Game over'),
-        sub: 'Score ' + score + '  \u00b7  ' + again
+        sub: 'Score ' + scoreOf(round) + '  \u00b7  ' + again
       };
     }
     if (this.paused) return { title: 'Paused', sub: mode === 'phone' ? 'Tap RESUME on the phone' : 'Press P to carry on' };
     if (this.countdown > 0) {
       var how = mode === 'phone' ? def.controls : def.keys;
+      if (ctx.solo) how = String(how || '').replace(/\bThe mouse\b/g, 'A finger').replace(/\bthe mouse\b/g, 'a finger');
       return { title: def.title + ' \u00b7 ' + Math.ceil(this.countdown), sub: how || '', small: true };
     }
     return null;
@@ -263,40 +424,51 @@
   Arcade.prototype.footer = function () {
     var mode = this.ctx.mode();
     // Where the phone is swung, the hand around it would press the volume keys: there they are not said to do anything.
-    if (mode === 'phone' && this.def.grip) return 'RECENTER, PAUSE and GAMES are on the phone';
+    // Nor does a phone that plays from its browser have them.
+    if (mode === 'phone' && (this.def.grip || this.ctx.room)) return 'RECENTER, PAUSE and GAMES are on the phone';
     if (mode === 'phone') return 'Vol+ on the phone recenters \u00b7 Vol\u2212 pauses \u00b7 Games on the phone for another game';
     if (mode === 'keys') return (this.def.keys || 'The mouse points, Space is the button') + ' \u00b7 P pauses \u00b7 1 2 3 level \u00b7 Esc for the games';
     if (mode === 'auto') return 'Demo';
     return 'No phone handy? Press Enter to play with the mouse';
   };
 
-  // The phone's motion, sample by sample, for a round that wants it.
-  Arcade.prototype.onMotion = function (m) {
-    var round = this.round, t = m.ts / 1000;
-    if (!round.motion || this.paused || round.over || !this._ready()) {
-      this.fedAt = null;
+  // The round that `player` is in: 0 or 1, or -1 when the player is in none.
+  Arcade.prototype._indexOf = function (player) {
+    return this.duo ? this.duo.indexOf(player) : 0;
+  };
+
+  // A phone's motion, sample by sample, for a round that wants it.
+  Arcade.prototype.onMotion = function (m, now, player) {
+    var i = this._indexOf(player), round = this.rounds[i], t = m.ts / 1000;
+    if (!round) return;
+    if (!round.motion || this.paused || round.over || (this._turns() && i !== this.on) || !this._ready()) {
+      this.fedAt[i] = null;
       return;
     }
-    var dt = this.ctx.controller.steady && this.fedAt !== null ? t - this.fedAt : 0;
-    this.fedAt = t;
-    round.motion(PS.motionOf(this.ctx.controller, t, dt > 0 ? dt : 0), this.countdown > 0);
+    var controller = this.duo ? player.controller : this.ctx.controller;
+    var dt = controller.steady && this.fedAt[i] !== null ? t - this.fedAt[i] : 0;
+    this.fedAt[i] = t;
+    round.motion(PS.motionOf(controller, t, dt > 0 ? dt : 0), this.countdown > 0);
   };
 
   // What the phone shows: see the `state` message in shell.js.
-  Arcade.prototype.state = function () {
-    var round = this.round, def = this.def;
+  Arcade.prototype.state = function (player) {
+    var i = Math.max(0, this._indexOf(player)), round = this.rounds[i], def = this.def;
+    var waits = this._turns() && i !== this.on, over = this._over();
     return {
-      sides: !!def.sides, grip: !!def.grip && !round.over && !this.paused,
-      phase: round.over ? 'over' : (this.countdown > 0 ? 'ready' : 'play'),
+      sides: !!def.sides && !waits, grip: !!def.grip && !round.over && !this.paused && !waits,
+      phase: over ? 'over' : (this.countdown > 0 ? 'ready' : 'play'),
       paused: this.paused, level: Arcade.level, title: def.title,
-      score: String(Math.round(Number(round.score) || 0)),
-      sub: this.best > 0 ? 'Best ' + this.best : '',
-      hint: def.controls || '', action: def.action || ''
+      score: String(scoreOf(round)),
+      sub: this.duo ? 'Player ' + (2 - i) + ': ' + scoreOf(this.rounds[1 - i]) : (this.best > 0 ? 'Best ' + this.best : ''),
+      hint: waits && !over ? 'Player ' + (this.on + 1) + ' is on. You are next' : def.controls || '',
+      action: def.action || ''
     };
   };
 
   Arcade.prototype.restart = function () {
     this.paused = false;
+    this.noticeUntil = 0;
     this._begin();
   };
 
@@ -308,13 +480,15 @@
     this.noticeUntil = now + NOTICE_MS;
   };
 
-  Arcade.prototype.onCommand = function (m, now) {
+  Arcade.prototype.onCommand = function (m, now, player) {
+    var i = this._indexOf(player), round = this.rounds[i];
     if (m.c === 'pause') {
-      if (!this.round.over) this.paused = !this.paused;
-      if (this.round.side) this.round.side(0);
+      if (!this._over()) this.paused = !this.paused;
+      this.rounds.forEach(function (each) { if (each.side) each.side(0); });
     } else if (m.c === 'side') {
       // It has come up for certain if the phone said anything else than a side.
-      if (this.round.side) this.round.side(this.paused || (m.v !== '-1' && m.v !== '1') ? 0 : Number(m.v));
+      var held = !this.paused && !(this._turns() && i !== this.on) && (m.v === '-1' || m.v === '1');
+      if (round && round.side) round.side(held ? Number(m.v) : 0);
     } else if (m.c === 'restart') {
       this.restart();
     } else if (m.c === 'level') {
@@ -323,7 +497,7 @@
   };
 
   Arcade.prototype.onKey = function (e, down, now) {
-    if (!down || this.ctx.phoneActive()) return;
+    if (!down || this.duo || this.ctx.phoneActive()) return;
     var k = e.key;
     if (k === 'Enter') {
       if (this.round.over) this.restart();
@@ -334,7 +508,7 @@
     }
   };
 
-  Arcade.prototype.ended = function () { return this.round.over; };
+  Arcade.prototype.ended = function () { return this._over(); };
 
   // Where the demo points: the game's own idea of it, if it has one.
   Arcade.prototype.autoInput = function () {

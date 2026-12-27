@@ -25,21 +25,32 @@
 //                 {t:'point', won}   a point, or a round, has ended
 //                 {t:'cal', v: calibration}   a calibration has just been made, for the phone to keep
 //
+// With the page on the web (online/) there is no app to serve it: phones then come in by a room code,
+// up to two of them, and PS.openRoom (online/public/js/room.js) stands in for the socket. Every phone is
+// a player of its own (makePlayer). One of them leads: whoever chose the game plays it, if it is for one.
+// To the state a phone is sent, a room adds  player: 1 or 2, watching: a game for one is on, and it is
+// the other's.
+//
 // What a game gets (ctx), and what it gives back from create(ctx):
 //   ctx.canvas, ctx.g              the canvas and its 2D context
 //   ctx.params                     the address's ?query
-//   ctx.controller, ctx.sound      PS.Controller, fed every motion sample; PS.Sound
+//   ctx.controller, ctx.sound      PS.Controller, fed every motion sample; PS.Sound. The controller is
+//                                  the leading player's: another one when the lead changes hands
+//   ctx.duo()                      the two players, when two phones are here; else null. Of each:
+//                                  controller, input, connected(), ready() (and aimed)
+//   ctx.room, ctx.comeBack         phones come in by a room code; what to tell a player whose phone has gone
 //   ctx.mode()                     who is playing: null (nobody yet), 'phone', 'keys' or 'auto'
 //   ctx.phoneActive()              ... a phone, and its motion is arriving;  phoneReady(): and aimed
 //   ctx.input                      where the player points and the action button (games.js)
-//   ctx.send(obj), ctx.buzz(power) to the phone
+//   ctx.send(obj), ctx.buzz(power) to the phone, the leading player's; (.., player) to that player's
 //   ctx.begin(), ctx.end()         around drawing in the 1600 x 900 field (games.js)
 //   ctx.hud                        setText(id, text), setFlag(id, key, on, apply), toggleClass, setHidden
 //   ctx.store                      get(key), set(key, text): kept by this browser
 //   ctx.useCalibration(raw), ctx.launch(id, byHand), ctx.menu()
 //   -> { frame(dt, now),           update and draw
-//        banner(now) -> {title, sub, small} or null,  footer(now) -> text,  state() -> for the phone,
-//        onCommand(m, now), onMotion(m, now), onMode(mode), onKey(e, down, now),
+//        banner(now) -> {title, sub, small} or null,  footer(now) -> text,
+//        state(player) -> for that player's phone,  duo: two are playing it,
+//        onCommand(m, now, player), onMotion(m, now, player), onMode(mode), onKey(e, down, now),
 //        onMouseMove(e), onMouseDown(e, fieldX, fieldY), autoInput(), resize(), destroy(),
 //        ended() -> whether what was being played is over (so the keyboard may take it up) }
 //      all but frame are optional.
@@ -67,23 +78,55 @@
   if (PS.ARCADE_LEVELS.indexOf(params.level) >= 0) PS.Arcade.level = params.level;
 
   var canvas = $('scene'), g = canvas.getContext('2d');
-  var controller = new PS.Controller();
   var sound = new PS.Sound();
 
   // Who is playing: null (nobody yet), 'phone', 'keys' (mouse and keyboard) or 'auto' (demo).
-  var mode = 'auto' in params ? 'auto' : null;
+  var mode = 'auto' in params ? 'auto' : (PS.solo ? 'keys' : null);
   var socket = null;
+  var room = null;                // the room the phones come into, for a page on the web
   var active = null;              // the menu, or the game that is on
   var current = null;             // ... its id; null for the menu
-  var calText = 'null';           // the calibration in use, as the phone sent it
   var tuneToasts = false;         // show a setting that the phone changes
   var toast = '', toastUntil = 0;
   var appId = null;               // the installation of the phone app this page came from
   var wasHeard = false;           // sound was playing at the last look
   var view = { w: 0, h: 0, css: 1, scale: 1, ox: 0, oy: 0 };   // the canvas, and the field's place in it
 
-  function phoneActive() { return mode === 'phone' && controller.connected(performance.now()); }
-  function phoneReady() { return phoneActive() && controller.aimed; }
+  // One phone and who holds it.
+  function makePlayer(slot) {
+    var controller = new PS.Controller();
+    return {
+      slot: slot, controller: controller,
+      here: false,                // it is linked to this page
+      input: { x: 0, y: 0, px: F.W / 2, py: F.H / 2, roll: 0, fire: false, pressed: false, by: null, pointing: false, phone: false },
+      act: false,                 // its action button is down
+      pressed: null,              // a press no frame has seen yet: 'phone', 'key' or 'mouse'
+      calText: 'null',            // the calibration in use, as it sent it
+      tunes: {},                  // its settings
+      lastState: '',              // what it was last told
+      connected: function () { return controller.connected(performance.now()); },
+      ready: function () { return this.here && this.connected() && controller.aimed; }
+    };
+  }
+  var players = PS.openRoom ? [makePlayer(0), makePlayer(1)] : [makePlayer(0)];
+  var lead = players[0];
+
+  function phoneActive() { return mode === 'phone' && lead.connected(); }
+  function phoneReady() { return phoneActive() && lead.controller.aimed; }
+
+  function applyTune(key, value) {
+    if (tunedHere[key] || PS.TUNING[key] === value || !PS.tune(key, value)) return false;
+    return true;
+  }
+
+  // Hands the lead over: the game and the menu are the leading player's from here on.
+  function setLead(player) {
+    if (lead === player) return;
+    lead = player;
+    ctx.controller = player.controller;
+    ctx.input = player.input;
+    for (var key in player.tunes) if (Object.prototype.hasOwnProperty.call(player.tunes, key)) applyTune(key, player.tunes[key]);
+  }
 
   function setMode(to) {
     if (mode === to) return;
@@ -98,12 +141,57 @@
 
   // ---- phone link ----------------------------------------------------------------------------
 
-  function send(obj) {
-    if (socket && socket.readyState === 1) socket.send(JSON.stringify(obj));
+  function linked() { return room || (!!socket && socket.readyState === 1); }
+
+  function send(obj, player) {
+    var text = JSON.stringify(obj);
+    if (room) room.send((player || lead).slot, text);
+    else if (linked()) socket.send(text);
+  }
+
+  // A button held as the link went is not held for ever.
+  function release(player) {
+    player.act = false;
+    if (active && active.onCommand && plays(player)) active.onCommand({ t: 'cmd', c: 'side', v: '0' }, performance.now(), player);
+  }
+
+  // A phone has linked to this page: it is told of the games there are.
+  function onLinked(player) {
+    release(player);
+    player.here = true;
+    player.lastState = '';
+    send({ t: 'games', v: PS.GAME_LIST.map(function (def) { return { id: def.id, title: def.title }; }) }, player);
+    // A phone sends all its settings as it connects; only later changes are news.
+    tuneToasts = false;
+    setTimeout(function () { tuneToasts = true; }, 1500);
+    // Nobody leads a menu whose leader has gone. A game in progress waits for them.
+    if (!lead.here && !current) setLead(player);
+  }
+
+  function onUnlinked(player) {
+    player.here = false;
+    release(player);
+    if (!current && player === lead) players.some(function (other) { if (other.here) setLead(other); return other.here; });
+  }
+
+  function onText(text, player) {
+    var m;
+    try { m = JSON.parse(text); } catch (err) { return; }
+    if (!m) return;
+    if (m.t === 'm') onMotion(m, player);
+    else if (m.t === 'cmd') onCommand(m, player);
   }
 
   function connect() {
-    if (!window.WebSocket || location.protocol.indexOf('http') !== 0) return;
+    if (PS.openRoom) {
+      room = ctx.room = PS.openRoom({
+        onPhone: function (slot, here) { (here ? onLinked : onUnlinked)(players[slot]); },
+        onText: function (slot, text) { onText(text, players[slot]); }
+      });
+      if (room) ctx.comeBack = 'Open the controller page on the phone again to carry on';
+      return;
+    }
+    if (PS.solo || !window.WebSocket || location.protocol.indexOf('http') !== 0) return;
     var ws;
     try {
       ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
@@ -112,63 +200,70 @@
       return;
     }
     socket = ws;
-    ws.onopen = function () {
-      lastState = '';
-      send({ t: 'games', v: PS.GAME_LIST.map(function (def) { return { id: def.id, title: def.title }; }) });
-      // The phone sends all its settings as a display connects; only later changes are news.
-      tuneToasts = false;
-      setTimeout(function () { tuneToasts = true; }, 1500);
-    };
-    ws.onmessage = function (e) {
-      var m;
-      try { m = JSON.parse(e.data); } catch (err) { return; }
-      if (!m) return;
-      if (m.t === 'm') onMotion(m);
-      else if (m.t === 'cmd') onCommand(m);
-    };
+    ws.onopen = function () { onLinked(players[0]); };
+    ws.onmessage = function (e) { onText(e.data, players[0]); };
     ws.onclose = function () {
       if (socket === ws) socket = null;
-      act = false;                  // a button held as the link went is not held for ever
-      if (active && active.onCommand) active.onCommand({ t: 'cmd', c: 'side', v: '0' }, performance.now());
+      onUnlinked(players[0]);
       setTimeout(connect, 1000);
     };
   }
 
   // Starts or stops using a calibration, as the phone sent it. Returns whether it is another one.
-  function useCalibration(raw) {
+  function useCalibration(raw, player) {
     var text = JSON.stringify(raw === undefined ? null : raw);
-    if (text === calText) return false;
-    calText = text;
-    controller.setCalibration(PS.readCalibration(raw));
+    player = player || lead;
+    if (text === player.calText) return false;
+    player.calText = text;
+    player.controller.setCalibration(PS.readCalibration(raw));
     return true;
   }
 
-  function onMotion(m) {
+  // Whether what this phone does is for the game that is on: one for a single player is the leader's.
+  function plays(player) { return player === lead || !!(active && active.duo); }
+
+  function onMotion(m, player) {
     var now = performance.now();
-    controller.onMotion(m, now);
+    player.controller.onMotion(m, now);
     if (mode !== 'phone') setMode('phone');       // a phone outranks the keyboard and the demo
-    if (active.onMotion) active.onMotion(m, now);
+    if (active.onMotion && plays(player)) active.onMotion(m, now, player);
   }
 
-  function onCommand(m) {
+  function onCommand(m, player) {
     var now = performance.now();
     if (m.c === 'app') {
       // The app has been updated while this page was open: get the page that goes with it.
       if (appId !== null && m.v !== appId) location.reload();
       appId = m.v;
     } else if (m.c === 'tune') {
-      if (!tunedHere[m.k] && PS.TUNING[m.k] !== m.v && PS.tune(m.k, m.v) && tuneToasts) say(m.k + ' ' + m.v);
+      player.tunes[m.k] = m.v;
+      if (player === lead && applyTune(m.k, m.v) && tuneToasts) say(m.k + ' ' + m.v);
     } else if (m.c === 'menu') {
+      setLead(player);
       show(null);
     } else if (m.c === 'game') {
-      if (m.v !== current && PS.GAMES[m.v]) show(m.v);
+      if (!PS.GAMES[m.v] || (m.v === current && plays(player))) return;
+      setLead(player);
+      show(m.v);
     } else if (m.c === 'act') {
-      if (m.v && !act) pressed = 'phone';
-      act = !!m.v;
+      if (!current && m.v) setLead(player);       // whoever presses in the menu chooses
+      if (m.v && !player.act) player.pressed = 'phone';
+      player.act = !!m.v;
     } else {
-      if (m.c === 'recenter') say('Recentered');
-      else if (m.c === 'cal') m.changed = useCalibration(m.v);
-      if (active.onCommand) active.onCommand(m, now);
+      if (m.c === 'recenter') say(room ? 'Player ' + (player.slot + 1) + ' recentered' : 'Recentered');
+      else if (m.c === 'cal') m.changed = useCalibration(m.v, player);
+      // A new round takes in whoever is here: the second player who has come since the last one
+      // began, or the one who is left of two.
+      if (m.c === 'restart' && player !== lead && (!lead.here || (current && PS.GAMES[current].duo && !active.duo))) {
+        if (!lead.here) {
+          setLead(player);
+          show(current);              // with the lead the phone it is played with is another
+          return;
+        }
+      } else if (!plays(player)) {
+        return;
+      }
+      if (active.onCommand) active.onCommand(m, now, player);
     }
   }
 
@@ -185,23 +280,21 @@
   var arrows = { x: 0, y: 0 };    // the arrow keys held: -1, 0 or 1 each way
   var byArrows = false;           // the arrow keys, not the mouse, moved the pointer last
   var space = false;              // Space is down
-  var act = false;                // the phone's action button is down
-  var pressed = null;             // a press no frame has seen yet: 'phone', 'key' or 'mouse'
-  var input = { x: 0, y: 0, px: F.W / 2, py: F.H / 2, roll: 0, fire: false, pressed: false, by: null, pointing: false, phone: false };
 
   function toField(e) {
     return [(e.clientX * view.css - view.ox) / view.scale, (e.clientY * view.css - view.oy) / view.scale];
   }
 
-  // What the player is doing this frame, from whoever is playing.
-  function readInput(dt, now) {
-    if (phoneActive()) {
+  // What a player is doing this frame: with their phone, or the one who leads also in another way.
+  function readInput(player, dt, now) {
+    var input = player.input, controller = player.controller, byPhone = mode === 'phone' && player.connected();
+    if (byPhone) {
       var at = controller.aimed ? PS.pointAt(controller.tip) : { x: 0, y: 0 };
       var blend = 1 - Math.exp(-dt / POINT_SMOOTH);
       input.x += (at.x - input.x) * blend;
       input.y += (at.y - input.y) * blend;
       input.roll = controller.aimed ? PS.rollOf(controller.q) : 0;
-      input.fire = act;
+      input.fire = player.act;
       input.pointing = true;
     } else if (mode === 'auto') {
       var want = active.autoInput ? active.autoInput() : null;
@@ -229,10 +322,10 @@
     }
     input.px = (input.x + 1) / 2 * F.W;
     input.py = (1 - input.y) / 2 * F.H;
-    input.phone = phoneActive();
-    input.pressed = pressed !== null;
-    input.by = pressed;
-    pressed = null;
+    input.phone = byPhone;
+    input.pressed = player.pressed !== null;
+    input.by = player.pressed;
+    player.pressed = null;
   }
 
   // Any press on this page lets the browser play sound: a key, the TV remote's OK, a click, a touch.
@@ -260,7 +353,7 @@
       byArrows = true;
     } else if (k === ' ' || k === 'Spacebar') {
       e.preventDefault();
-      if (!e.repeat && !phoneActive()) pressed = 'key';
+      if (!e.repeat && !phoneActive()) lead.pressed = 'key';
       space = true;
     }
     if (active.onKey) active.onKey(e, true, now);
@@ -271,20 +364,56 @@
     if (k === ' ' || k === 'Spacebar') space = false;
     if (active.onKey) active.onKey(e, false, performance.now());
   });
-  window.addEventListener('mousemove', function (e) {
+  function pointerMoved(e) {
     var at = toField(e);
     mouse.x = clamp(at[0] / F.W * 2 - 1, -1, 1);
     mouse.y = clamp(1 - at[1] / F.H * 2, -1, 1);
     byArrows = false;
     if (active.onMouseMove) active.onMouseMove(e);
-  });
-  window.addEventListener('mousedown', function (e) {
+  }
+  function pointerDown(e) {
     mouse.down = true;
-    if (!phoneActive()) pressed = 'mouse';
+    if (!phoneActive()) lead.pressed = 'mouse';
     var at = toField(e);
     if (active.onMouseDown) active.onMouseDown(e, at[0], at[1]);
-  });
+  }
+  window.addEventListener('mousemove', pointerMoved);
+  window.addEventListener('mousedown', pointerDown);
   window.addEventListener('mouseup', function () { mouse.down = false; });
+
+  // A finger on a touch screen is the mouse with its button down. It has no keys to pause with or to go
+  // back to the games: two buttons on the screen do that.
+  var finger = null;              // the touch that is followed
+  function touchOf(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === finger) return e.changedTouches[i];
+    return null;
+  }
+  canvas.addEventListener('touchstart', function (e) {
+    e.preventDefault();           // or the browser makes a mouse of it as well
+    setFlag('touch', 'hidden', false, setHidden);
+    if (finger !== null) return;
+    finger = e.changedTouches[0].identifier;
+    if (mode === null && current) setMode('keys');
+    pointerMoved(e.changedTouches[0]);
+    pointerDown(e.changedTouches[0]);
+  }, { passive: false });
+  canvas.addEventListener('touchmove', function (e) {
+    e.preventDefault();
+    var touch = touchOf(e);
+    if (touch) pointerMoved(touch);
+  }, { passive: false });
+  ['touchend', 'touchcancel'].forEach(function (type) {
+    canvas.addEventListener(type, function (e) {
+      if (!touchOf(e)) return;
+      finger = null;
+      mouse.down = false;
+    });
+  });
+  $('touch-games').addEventListener('click', function () { if (current) show(null); });
+  $('touch-pause').addEventListener('click', function () {
+    if (active.onKey) active.onKey({ key: 'p' }, true, performance.now());
+  });
+
   window.addEventListener('blur', function () {
     mouse.down = space = false;
     arrows.x = arrows.y = 0;
@@ -340,8 +469,14 @@
 
   function updateHud(now) {
     var live = phoneActive();
-    setText('link', live ? 'Phone connected' : (mode === 'phone' ? 'Phone disconnected' : 'Waiting for phone'));
-    setFlag('link', 'on', live, toggleClass('on'));
+    if (room) room.show(!current, players);
+    else {
+      setFlag('link', 'hidden', !!ctx.solo, setHidden);
+      setText('link', live ? 'Phone connected' : (mode === 'phone' ? 'Phone disconnected' : 'Waiting for phone'));
+      setFlag('link', 'on', live, toggleClass('on'));
+    }
+    setFlag('touch-games', 'hidden', !current, setHidden);
+    setFlag('touch-pause', 'hidden', !current || mode !== 'keys', setHidden);
 
     var b = active.banner ? active.banner(now) : null;
     setFlag('banner', 'hidden', !b, setHidden);
@@ -353,22 +488,30 @@
     if (heard && !wasHeard) sound.on();
     wasHeard = heard;
     setFlag('sound', 'hidden', heard, setHidden);
-    setText('sound', sound.supported() ? 'Sound is off \u00b7 press OK on the TV remote, or any key here'
+    setText('sound', sound.supported() ? (ctx.solo ? 'Sound is off \u00b7 tap the screen' : 'Sound is off \u00b7 press OK on the TV remote, or any key here')
       : 'This browser cannot play sound');
 
-    setText('footer', now < toastUntil ? toast : (active.footer ? active.footer(now) : ''));
+    setText('footer', now < toastUntil ? toast : (active.footer && !ctx.solo ? active.footer(now) : ''));
   }
 
-  var lastState = '';
   function sendState() {
-    var s = active.state ? active.state() : {};
-    s.t = 'state';
-    s.game = current || 'menu';
-    var text = JSON.stringify(s);
-    if (text === lastState) return;
-    lastState = text;
-    if (socket && socket.readyState === 1) socket.send(text);
-    else lastState = '';
+    if (!linked()) return;
+    players.forEach(function (player) {
+      if (!player.here) return;
+      var s = active.state ? active.state(player) : {};
+      s.t = 'state';
+      s.game = current || 'menu';
+      if (room) {
+        s.player = player.slot + 1;
+        s.watching = !!current && !plays(player);
+        // Its buttons would do nothing, and its hand is not in the game.
+        if (s.watching) { s.action = ''; s.sides = s.grip = false; }
+      }
+      var text = JSON.stringify(s);
+      if (text === player.lastState) return;
+      player.lastState = text;
+      send(s, player);
+    });
   }
 
   // ---- the menu and the games --------------------------------------------------------------------
@@ -383,12 +526,16 @@
   };
 
   var ctx = {
-    canvas: canvas, g: g, params: params, controller: controller, sound: sound, input: input,
+    canvas: canvas, g: g, params: params, controller: lead.controller, sound: sound, input: lead.input,
+    room: null, comeBack: '',
+    solo: !!PS.solo,              // this very phone is all there is: nobody is waited for
+    duo: function () { return mode === 'phone' && players.length > 1 && players[0].here && players[1].here ? players : null; },
+    players: function () { return players; },
     mode: function () { return mode; },
     phoneActive: phoneActive, phoneReady: phoneReady,
     send: send,
-    buzz: function (power) {
-      if (mode === 'phone') send({ t: 'hit', p: Math.round(clamp(Number(power) || 0, 0, 1) * 100) / 100 });
+    buzz: function (power, player) {
+      if (mode === 'phone') send({ t: 'hit', p: Math.round(clamp(Number(power) || 0, 0, 1) * 100) / 100 }, player);
     },
     begin: begin, end: end,
     hud: { setText: setText, setFlag: setFlag, toggleClass: toggleClass, setHidden: setHidden },
@@ -409,7 +556,7 @@
     active = null;
     current = def ? def.id : null;
     resize();                     // a clean canvas, whatever the last game left it as
-    pressed = null;
+    players.forEach(function (player) { player.pressed = null; });
     if (def) {
       try {
         active = def.create ? def.create(ctx) : new PS.Arcade(def, ctx);
@@ -439,7 +586,7 @@
     var now = performance.now();
     var dt = Math.min(0.05, Math.max(0, (ts - last) / 1000));
     last = ts;
-    readInput(dt, now);
+    players.forEach(function (player) { readInput(player, dt, now); });
     try {
       active.frame(dt, now);
     } catch (e) {
@@ -458,7 +605,8 @@
 
   // For the scenarios in tests/e2e (a game adds its own to it).
   window.pingSwing = {
-    controller: controller, input: input, view: view,
+    get controller() { return lead.controller; }, get input() { return lead.input; }, view: view,
+    players: players,
     mode: function () { return mode; },
     current: function () { return current; },
     active: function () { return active; },

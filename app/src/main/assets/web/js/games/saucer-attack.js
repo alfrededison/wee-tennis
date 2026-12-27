@@ -1223,6 +1223,7 @@
     controls: 'Point to fly the ship: it fires by itself',
     keys: 'The mouse flies the ship: it fires by itself',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);

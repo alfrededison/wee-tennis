@@ -1102,6 +1102,7 @@
     keys: 'The mouse steers: left or right of the middle. Hold Space for nitro',
     action: 'Boost',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);

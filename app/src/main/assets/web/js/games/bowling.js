@@ -1066,6 +1066,7 @@
     var ball = null;              // on its way: see launch()
     var trial = null;             // ... a practice ball
     var last = null;              // the last swing, for the gauge
+    var framesDone = 0;           // frames bowled, and the pins set again
     var thrown = 0, run = 0;      // balls rolled; strikes in a row
     var from = 0, moved = false;                      // where the next ball starts (m right of the middle); the player has moved it
     var hasAimed = false;                             // the player has thrown with the arm held back to aim
@@ -1078,6 +1079,7 @@
     var round = {
       score: 0, over: false, won: false,
       update: update, draw: draw, motion: motion, auto: auto, side: side,
+      turns: function () { return framesDone; },      // a frame each, with two players
       status: function () { return card.over ? '' : 'Frame ' + (card.frame + 1) + ' \u00b7 good game ' + good; },
       // How things stand, for tests: the phase, the pins that stand, every ball's pins so far, the
       // place across the pins a plain swing (or the mouse) would send the ball to, where on the
@@ -1339,6 +1341,7 @@
         if (!set && timer >= RESET * 0.5) setPins();
         if (timer >= RESET) {
           phase = 'ready';
+          framesDone = card.frame;
           timer = 0;
           ball = null;
           if (note) note.age = Math.max(note.age, NOTE - 0.4);     // out of the way of the next ball
@@ -1730,6 +1733,7 @@
     grip: true,
     sides: true,
     countIn: 5,
+    duo: 'turns',
     art: art,
     play: play
   });

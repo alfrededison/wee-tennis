@@ -142,6 +142,56 @@ ball and the arrow keys angle its face.
 
 Add `?auto` to the address to watch a demo of a game, e.g. `http://<phone>:8080/?auto#tennis`.
 
+## On the web: no app, a room code, two players
+
+`online/` puts the same games on a web site, for a phone on which nothing is installed (an iPhone too):
+
+1. Open the site on the TV or PC. It shows a six-digit room code and a QR code.
+2. On the phone scan the QR code, or open `<site>/pad` and type the code. Tap **JOIN** and allow the
+   motion sensors. The phone is now the controller, with the buttons of the app.
+3. A second phone comes in with the same code. The games marked **2P** are then for both:
+
+| | |
+| --- | --- |
+| Side by side, at the same time | Gift Catch, Road Racer, Saucer Attack, Balloon Pop, Fruit Slash, Sky Glider, Goalie |
+| A frame each, in turns | Bowling |
+
+Both start out with the same traffic, presents and penalties, and the higher score wins. Table Tennis and
+Splash Run are for one: whoever picks them plays. A player who comes in while a round is on taps
+**New game** to join in.
+
+With no TV or PC at hand, the site can also be played on the phone itself, by touch.
+
+The app is still the better controller: it goes on with the phone's screen off, reads the sensors about
+100 times a second (a browser gives about 60), has the volume keys, needs no internet and always buzzes (an
+iPhone's browser cannot). It works as before, over Wi-Fi, for one player; it does not use room codes.
+
+The phone and the screen do not have to be on the same Wi-Fi. The motion goes straight from one to the
+other where their networks let it (WebRTC), and through the server where they do not.
+
+### Putting it on the web
+
+It runs on Cloudflare Workers; the free plan is enough to begin with. Phones give their motion only to a page with
+`https://`, which it has there.
+
+```bash
+cd online && npm install
+```
+
+```bash
+npx wrangler login
+```
+
+```bash
+npm run deploy
+```
+
+The last one prints the address. `npm run dev` runs it on this machine instead, for a look at the screen's
+side (`http://localhost:8787`).
+
+`online/build.mjs` copies the page out of the app's assets and adds `online/public/` to it, so a change to a
+game is in both. `online/src/worker.js` holds the rooms.
+
 ## Adding a game
 
 A game is one file in `app/src/main/assets/web/js/games/` that calls `PS.registerGame`, plus a
@@ -152,6 +202,10 @@ game has to provide. An arcade game is a `play(env)` that returns one round: a s
 `update(dt, input)` and a `draw(g, now)` in a field of 1600 × 900 units. Counting in, pausing,
 levels, the best score, the HUD, the phone's buttons and the mouse and keyboard all come with
 the host.
+
+`duo: 'split'` makes a game one for two players as well, with nothing more to do: each gets a round of
+their own, on half of the screen. `duo: 'turns'` has them play one after the other, and needs the round to
+have a `turns()`.
 
 A game played by moving the phone about (`splash-run.js`, `bowling.js`) also has a `motion(sample)`, which
 gets every motion sample, and `grip: true`, which has the phone
@@ -206,6 +260,7 @@ The phone's web server:
 `tests/e2e/library.js` picks games from the menu with a made-up phone and with the keyboard;
 `tests/e2e/play-game.js <game>` plays an arcade game with the mouse;
 `tests/e2e/move-game.js bowling <output.webm>` plays Bowling by the motion of a made-up phone alone;
+`tests/e2e/room.js` plays with two phones over the web's own server, run on this machine;
 `tests/e2e/phone-link.js` drives the app on an emulator and the page together. All of them need
 Playwright on `NODE_PATH`.
 
@@ -216,6 +271,7 @@ Playwright on `NODE_PATH`.
 | `app/src/main/java/dev/pingswing/app/` | The phone app: sensors, web server, the service that keeps them running, controller and settings screen |
 | `app/src/main/assets/web/` | The page the TV loads |
 | `app/src/main/assets/web/js/shell.js` | The link to the phone, who is playing and with what, the game that is on |
+| `online/` | The web site: rooms (`src/worker.js`), the screen's end of one (`public/js/room.js`), the controller for a phone's browser (`public/pad.html`) |
 | `app/src/main/assets/web/js/games.js` | What a game is, where the phone points, the host of the arcade games |
 | `app/src/main/assets/web/js/menu.js` | The cards to pick a game from |
 | `app/src/main/assets/web/js/games/` | The games, one file each; `tennis.js` is table tennis's match, HUD, calibrating and range test |

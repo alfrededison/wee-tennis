@@ -134,11 +134,52 @@ html, body {
   letter-spacing: 0.3vmin;
 }
 
-#arcade .lives:empty {
+#arcade .lives:empty, #arcade .pts:empty, #arcade .duo:empty {
   display: none;
 }
 
-#banner[hidden], #power[hidden], #sound[hidden], #scoreboard[hidden], #arcade[hidden] {
+/* Two players who take turns: both scores, the one whose turn it is lit. */
+#arcade .duo {
+  margin: 0 0.8vmin;
+  padding: 0.6vmin 1.8vmin;
+  border-radius: 1.6vmin;
+  font-size: 4vmin;
+  font-weight: 800;
+  color: #ffb347;
+  opacity: 0.6;
+}
+
+#arcade #arcade-p2 {
+  color: #5fd4ff;
+}
+
+#arcade .duo.on {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* Only on a touch screen, which has no keys: see shell.js. */
+#touch {
+  position: absolute;
+  left: 3vmin;
+  top: 3vmin;
+}
+
+#touch button {
+  margin-right: 1.6vmin;
+  padding: 2vmin 3vmin;
+  border: 0.25vmin solid rgba(255, 255, 255, 0.2);
+  border-radius: 2vmin;
+  background: rgba(8, 13, 30, 0.72);
+  color: #fff;
+  font: 700 3.4vmin system-ui, sans-serif;
+}
+
+#scene {
+  touch-action: none;
+}
+
+#touch[hidden], #touch button[hidden], #link[hidden], #banner[hidden], #power[hidden], #sound[hidden], #scoreboard[hidden], #arcade[hidden] {
   display: none;
 }
 

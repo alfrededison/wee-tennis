@@ -94,12 +94,16 @@
 
   Menu.prototype._prompt = function () {
     var ctx = this.ctx, mode = ctx.mode();
+    if (ctx.solo) return 'Tap a game to play it here';
     if (mode === 'phone') {
-      if (!ctx.phoneActive()) return 'Phone disconnected: open the Ping Swing app again';
+      if (!ctx.phoneActive()) return ctx.comeBack || 'Phone disconnected: open the Ping Swing app again';
+      if (!ctx.controller.aimed && ctx.room) return 'Point your phone here and tap RECENTER';
       if (!ctx.controller.aimed) return 'Point your phone at this screen and tap RECENTER, or pick from Games on the phone';
+      if (ctx.duo && ctx.duo()) return 'Point a phone at a game and tap PLAY. Those marked 2P are for you both';
       return 'Point your phone at a game and tap PLAY';
     }
     if (mode === 'keys') return 'Click a game, or use the arrow keys and Enter';
+    if (ctx.room) return 'Scan the code with a phone, or click a game';     // the code takes some of the room
     return 'Waiting for your phone\u2026 or click a game to play it with the mouse';
   };
 
@@ -126,17 +130,25 @@
     for (i = 0; i < this.list.length; i++) if (i !== this.sel) this._card(g, i, t, false);
     if (this.list[this.sel]) this._card(g, this.sel, t, true);        // on top: it is a little bigger
 
-    if (ctx.mode() === 'phone' && ctx.phoneReady()) {
-      var x = ctx.input.px, y = ctx.input.py;
-      g.lineWidth = 6;
-      g.strokeStyle = 'rgba(6,10,24,0.8)';
-      g.beginPath(); g.arc(x, y, 20, 0, Math.PI * 2); g.stroke();
-      g.lineWidth = 3;
-      g.strokeStyle = '#ffcf66';
-      g.beginPath(); g.arc(x, y, 20, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = '#ffcf66';
-      g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+    if (ctx.mode() !== 'phone') return;
+    var duo = ctx.duo && ctx.duo();
+    if (duo) {
+      for (i = 0; i < duo.length; i++) if (duo[i].ready()) this._cursor(g, duo[i].input, PS.PLAYER_COLOURS[i]);
+    } else if (ctx.phoneReady()) {
+      this._cursor(g, ctx.input, '#ffcf66');
     }
+  };
+
+  // Where a phone points.
+  Menu.prototype._cursor = function (g, at, colour) {
+    g.lineWidth = 6;
+    g.strokeStyle = 'rgba(6,10,24,0.8)';
+    g.beginPath(); g.arc(at.px, at.py, 20, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 3;
+    g.strokeStyle = colour;
+    g.beginPath(); g.arc(at.px, at.py, 20, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = colour;
+    g.beginPath(); g.arc(at.px, at.py, 4, 0, Math.PI * 2); g.fill();
   };
 
   Menu.prototype._card = function (g, i, t, chosen) {
@@ -166,6 +178,17 @@
     if (!chosen) {
       g.fillStyle = 'rgba(6,10,24,0.35)';
       g.fillRect(x, y, w, artH);
+    }
+
+    if (def.duo && this.ctx.room) {
+      roundRect(g, x + w - 66, y + 12, 54, 34, 17);
+      g.fillStyle = PS.PLAYER_COLOURS[1];
+      g.fill();
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = '#06202c';
+      g.font = PS.font(20, 800);
+      g.fillText('2P', x + w - 39, y + 30);
     }
 
     g.textAlign = 'left';
@@ -201,7 +224,9 @@
   };
 
   Menu.prototype.footer = function () {
-    return this.ctx.mode() === 'phone' ? 'Vol+ on the phone recenters' : 'No phone handy? Every game can be played with the mouse and the keyboard';
+    if (this.ctx.solo) return '';
+    if (this.ctx.mode() === 'phone') return this.ctx.room ? '' : 'Vol+ on the phone recenters';
+    return 'No phone handy? Every game can be played with the mouse and the keyboard';
   };
 
   Menu.prototype.state = function () {

@@ -1043,6 +1043,7 @@
     controls: 'Turn the phone left and right to slide the sack under the presents',
     keys: 'Move the mouse left and right to slide the sack under the presents',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);

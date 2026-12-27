@@ -1348,6 +1348,7 @@
     controls: 'Tip the phone up and down to fly: thread the rings, keep clear of clouds and peaks',
     keys: 'The mouse flies the plane: up and down',
     art: art,
+    duo: 'split',
     play: play
   });
 })(typeof window !== 'undefined' ? window : globalThis);
