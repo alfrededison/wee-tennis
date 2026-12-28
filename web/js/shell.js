@@ -28,7 +28,7 @@
 //
 // Every phone is a player of its own (makePlayer), and there may be two. One of them leads: whoever chose
 // the game plays it, if it is for one. To the state a phone is sent belong  player: 1 or 2, and
-// watching: a game for one is on, and it is the other's.
+// watching: a game for one is on, and it is the other's; the hint then says how to come in.
 //
 // The app that serves this page is player 1, and passes on what a second phone with the app says that
 // has come in by the code of the invite (GameServer.kt). On the same socket, then:
@@ -496,8 +496,17 @@
   }
   function setHidden(el, on) { el.hidden = on; }
 
+  // One plays a game for two, and the other has come since it began. Nothing is taken from the one who
+  // plays: both are told that a new game is for both. Large for a moment, and then in the footer.
+  var INVITE_MS = 6000;
+  var invited = null, invitedAt = 0;      // the game (active) they were last told so in, and since when
+
+  function canComeIn() { return !!current && !!PS.GAMES[current].duo && !active.duo && !!ctx.duo(); }
+
   function updateHud(now) {
-    var live = phoneActive();
+    var live = phoneActive(), waiting = canComeIn();
+    if (!waiting) invited = null;
+    else if (invited !== active) { invited = active; invitedAt = now; }
     if (room) room.show(!current, players);
     else {
       setFlag('link', 'hidden', !!ctx.solo, setHidden);
@@ -509,6 +518,7 @@
     setFlag('touch-pause', 'hidden', !current || mode !== 'keys', setHidden);
 
     var b = active.banner ? active.banner(now) : null;
+    if (!b && waiting && now - invitedAt < INVITE_MS) b = { title: 'Player ' + (2 - lead.slot) + ' is here', sub: 'Tap NEW GAME to play together', small: true };
     setFlag('banner', 'hidden', !b, setHidden);
     if (b) { setText('banner-title', b.title); setText('banner-sub', b.sub || ''); }
     setFlag('banner', 'small', !!b && !!b.small, toggleClass('small'));
@@ -521,7 +531,8 @@
     setText('sound', sound.supported() ? (ctx.solo ? 'Sound is off \u00b7 tap the screen' : 'Sound is off \u00b7 press OK on the TV remote, or any key here')
       : 'This browser cannot play sound');
 
-    setText('footer', now < toastUntil ? toast : (active.footer && !ctx.solo ? active.footer(now) : ''));
+    setText('footer', now < toastUntil ? toast : (waiting ? 'Player ' + (2 - lead.slot) + ' is here \u00b7 Tap NEW GAME to play together'
+      : (active.footer && !ctx.solo ? active.footer(now) : '')));
   }
 
   function sendState() {
@@ -534,7 +545,11 @@
       s.player = player.slot + 1;
       s.watching = !!current && !plays(player);
       // Its buttons would do nothing, and its hand is not in the game.
-      if (s.watching) { s.action = ''; s.sides = s.grip = false; }
+      if (s.watching) {
+        s.action = '';
+        s.sides = s.grip = false;
+        s.hint = 'Player ' + (lead.slot + 1) + ' is playing. ' + (PS.GAMES[current].duo ? 'Tap New game to play together.' : 'Pick a game marked 2P to play together.');
+      }
       var text = JSON.stringify(s);
       if (text === player.lastState) return;
       player.lastState = text;

@@ -166,8 +166,9 @@ The first player's app serves the page as ever. While the menu is on the TV, a Q
 | Against each other | Table Tennis |
 
 In all but table tennis both start out with the same traffic, presents and penalties, and the higher score
-wins. Splash Run is for one: whoever picks it plays. A player who comes in while a round is on taps
-**New game** to join in; when one has gone or locked their phone, the other taps it to play on alone.
+wins. Splash Run is for one: whoever picks it plays. When a player comes in while a round is on, the
+TV says so, and **New game** on either phone starts one for both; when one has gone or locked their phone,
+the other taps it to play on alone.
 (With the app a phone may be locked: it goes on. **Change mode** is the way out.)
 
 In table tennis each sees the table from their own end, on half of the screen. A ball goes the way it

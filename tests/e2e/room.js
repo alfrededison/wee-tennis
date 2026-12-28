@@ -151,6 +151,12 @@ function hand() {
     await until('the third phone to be turned away', async () => /Two players/.test(await three.textContent('#complaint')));
     await three.context().close();
 
+    // The round of the first goes on, and both are told how to play together.
+    await until('the screen to say that the second player is here', async () => /Player 2 is here/.test(await screen.textContent('#banner-title')) && await screen.isVisible('#banner'));
+    await until('the second phone to say how to come in', async () => /Tap New game to play together/.test(await two.textContent('#hint')));
+    if (await screen.evaluate(() => window.pingSwing.active().duo)) throw new Error('the round of the first player was taken away');
+    await shot(screen, 'come-in');
+
     // The second player asks for a new round: it is for both.
     await two.press('#restart');
     await until('a round for two', () => screen.evaluate(() => !!window.pingSwing.active().duo));

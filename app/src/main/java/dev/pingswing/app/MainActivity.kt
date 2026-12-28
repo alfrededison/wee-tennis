@@ -633,7 +633,7 @@ class MainActivity : Activity() {
         }
         when {
             waitingFor != null -> hint.setText(waitingFor)
-            game.watching -> hint.text = getString(R.string.hint_watching, 3 - (p?.player ?: 1))
+            game.watching -> hint.text = game.hint
             menu -> hint.setText(if (aimed) R.string.hint_menu else R.string.hint_menu_unaimed)
             tennis -> hint.setText(
                 when {

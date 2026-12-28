@@ -78,7 +78,6 @@
     <string name="hint_room_connecting">Connecting to the room. This takes the internet: to play without it, tap Change mode and pick Standalone.</string>
     <string name="hint_room_connecting_nearby">Connecting to the other phone. Both have to be on the same Wi‑Fi, with the app open.</string>
     <string name="hint_room_waiting">Waiting for the screen: is the game page still open there?</string>
-    <string name="hint_watching">Player %1$d is playing. Pick a game marked 2P to play together.</string>
     <string name="steps_room">The phone and the TV can be on different networks.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
     <string name="steps_room_nearby">Both phones and the TV must be on the same Wi‑Fi.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
     <string name="toast_not_a_room">That is no room of Ping Swing. Scan the QR code the game page shows on the TV or PC.</string>

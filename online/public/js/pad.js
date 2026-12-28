@@ -352,9 +352,9 @@
   function hintOf(tennis, menu) {
     if (!up) return 'Connecting\u2026';
     if (!screenHere) return 'Waiting for the screen: is the game page still open there?';
-    if (game.watching) return 'Player ' + (3 - slot) + ' is playing. Pick a game marked 2P to play together.';
     if (menu) return heading === null ? 'Point the phone at the screen and tap Recenter, or tap Games to pick one here.' : 'Point the phone at a game and tap PLAY, or tap Games to pick one here.';
     if (heading === null) return 'Point the top of the phone at the screen and tap Recenter.';
+    if (game.watching) return String(game.hint || '');
     if (game.cal >= 0) return 'Calibrating: follow the steps on the screen.';
     if (game.test >= 0) return 'Range test: take the paddle into each ring on the screen and hold it there.';
     if (game.paused) return 'Paused.';
