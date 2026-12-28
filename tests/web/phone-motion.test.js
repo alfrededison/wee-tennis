@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const js = path.join(__dirname, '../../app/src/main/assets/web/js');
+const js = path.join(__dirname, '../../web/js');
 for (const f of ['vec.js', 'physics.js', 'calibrate.js', 'controller.js', 'games.js']) require(path.join(js, f));
 require(path.join(__dirname, '../../online/public/js/motion.js'));
 const PS = globalThis.PS;

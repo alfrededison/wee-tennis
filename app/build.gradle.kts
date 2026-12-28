@@ -52,6 +52,8 @@ val dist = tasks.register<Copy>("dist") {
 tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(dist) }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")                    // gets the games from the web site (PageStore)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.json:json:20240303")       // the real one: android.jar's is a stub
 }

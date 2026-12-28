@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { stubContext, inputAt } = require('./stub-canvas.js');
 
-const js = path.join(__dirname, '../../app/src/main/assets/web/js');
+const js = path.join(__dirname, '../../web/js');
 for (const f of ['vec.js', 'physics.js', 'games.js', 'menu.js']) require(path.join(js, f));
 const PS = globalThis.PS;
 for (const f of fs.readdirSync(path.join(js, 'games')).sort()) if (f !== 'tennis.js') require(path.join(js, 'games', f));

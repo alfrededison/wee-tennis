@@ -29,6 +29,11 @@
     <string name="hint_no_sensor">This phone has no motion sensor the game can use.</string>
     <string name="hint_no_network">Connect to Wi‑Fi, or turn on this phone\'s hotspot and join it from the PC.</string>
     <string name="hint_server_failed">Could not start the game server. Close other apps that share files over Wi‑Fi and reopen this one.</string>
+    <!-- The web site as deployed from online/: where the games come from -->
+    <string name="room_site" translatable="false">https://ping-swing.isaactesla.workers.dev</string>
+    <string name="hint_page_loading">Getting the games from the web site…</string>
+    <string name="hint_page_no_answer">The games could not be downloaded. Connect this phone to the internet: it is needed the first time only.</string>
+    <string name="hint_page_app_too_old">The games need a newer version of this app. Update it to play.</string>
     <string name="hint_open_address">Open the address below in the browser of your TV or PC.</string>
     <string name="hint_recenter">Point the top of the phone at the TV and tap Recenter.</string>
     <string name="hint_calibrating">Calibrating: follow the steps on the TV. The phone buzzes as each position is taken, and twice at the end.</string>
@@ -44,6 +49,7 @@
 
     <string name="address_label">On your TV or PC, open this address in the browser</string>
     <string name="address_none">Not connected</string>
+    <string name="address_no_page">No games yet</string>
     <string name="address_failed">Server not running</string>
     <string name="steps">The phone and the TV must be on the same Wi‑Fi.\nVolume up recenters · Volume down pauses\nThe paddle keeps working with the screen off.</string>
 

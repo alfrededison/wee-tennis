@@ -8,7 +8,7 @@ const path = require('node:path');
 const { stubContext, rng } = require('./stub-canvas.js');
 const { base, gallery, random, HAZARDS, FX, TONES } = require('./splash-run-views.js');
 
-const js = path.join(__dirname, '../../app/src/main/assets/web/js');
+const js = path.join(__dirname, '../../web/js');
 for (const f of ['vec.js', 'games.js', 'menu.js', 'games/splash-run-art.js']) require(path.join(js, f));
 const art = globalThis.PS.SplashRun.art;
 

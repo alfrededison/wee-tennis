@@ -26,6 +26,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -127,8 +128,15 @@ class PaddleService : Service() {
     private var alive = false
     private var watched = false          // the controller screen is showing
     private var noDisplaySince = 0L      // since when no TV has been connected
-    internal lateinit var tuning: Tuning
+    @Volatile internal lateinit var tuning: Tuning
         private set
+    private lateinit var pages: PageStore
+    /** The page as the TV has it: a newer one is for when it loads the page the next time. */
+    @Volatile private var serving: GamePage? = null
+    /** There are no games to serve yet: they are being fetched from the web site. */
+    val pageMissing: Boolean get() = pages.page == null
+    /** Why that has not worked so far, or null. */
+    internal val pageTrouble: PageStore.Trouble? get() = pages.trouble
     var port = 0
         private set
     var serverError = false
@@ -171,6 +179,7 @@ class PaddleService : Service() {
         val unlocked = !getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (!watched && unlocked && getSystemService(PowerManager::class.java).isInteractive) stopSelf()
     }
+    private val getPage = Runnable { pages.refresh() }
     private val wokenOrUnlocked = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = checkIfLeftSoon(LEFT_CHECK_MS)
     }
@@ -185,7 +194,8 @@ class PaddleService : Service() {
         alive = true
         noDisplaySince = SystemClock.elapsedRealtime()
         lastPlayAt = noDisplaySince
-        tuning = Tuning(this)
+        pages = PageStore(getString(R.string.room_site), File(filesDir, "page.json")) { main.post(::onPageLooked) }
+        tuning = Tuning(this, pages.page?.settings.orEmpty())
         calibration = calibrationPrefs().getString(CALIBRATION_KEY, null)
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             getSystemService(VibratorManager::class.java).defaultVibrator
@@ -203,6 +213,7 @@ class PaddleService : Service() {
         )
         stayAwake()
         startServer()
+        pages.refresh()
         sensors.start()
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
         val events = IntentFilter().apply {
@@ -236,6 +247,7 @@ class PaddleService : Service() {
         alive = false
         main.removeCallbacks(idleCheck)
         main.removeCallbacks(leftCheck)
+        main.removeCallbacks(getPage)
         unregisterReceiver(wokenOrUnlocked)
         sensors.stop()
         server?.stop()
@@ -384,12 +396,10 @@ class PaddleService : Service() {
                 }
             }
 
-            private val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
-
             // A page that has just connected knows none of the player's settings, and may be one
-            // left open since before the app was last updated.
+            // left open since before the app got a newer one.
             override fun welcome(): List<String> =
-                listOf(Protocol.app(installed)) + allTuning() + Protocol.calibration(calibration)
+                listOfNotNull(serving?.let { Protocol.page(it.version) }) + allTuning() + Protocol.calibration(calibration)
 
             override fun onBadMessage(error: RuntimeException) {
                 Log.w(TAG, "Dropped a message from the game page", error)
@@ -425,10 +435,12 @@ class PaddleService : Service() {
                         // A calibration position was taken: say so in the hand that is holding it out.
                         if (state.calStep > game.calStep && state.calStep > 0) buzz(25, 160)
                         game = state
+                        offerPage()
                     }
                 }
             }
         }
+        serving = pages.page
         server = GameServer(PORTS, ::loadWebFile, listener).also { it.start() }
     }
 
@@ -442,10 +454,33 @@ class PaddleService : Service() {
         }
     }
 
-    private fun loadWebFile(path: String): ByteArray? = try {
-        assets.open("web/$path").use { it.readBytes() }
-    } catch (e: IOException) {
-        null
+    /** A page that is being loaded is the latest; the rest of its files are then of that same one. */
+    private fun loadWebFile(path: String): ByteArray? {
+        if (path == "index.html" || serving == null) serving = pages.page
+        return serving?.file(path)
+    }
+
+    /** The web site was asked for the page. */
+    private fun onPageLooked() {
+        if (!alive) return
+        val page = pages.page
+        if (page == null) {
+            main.removeCallbacks(getPage)
+            main.postDelayed(getPage, PAGE_RETRY_MS)
+        } else if (page.settings !== tuning.settings) {         // it is another one than before
+            tuning = Tuning(this, page.settings)
+            sendTuning()
+            offerPage()
+        }
+        onChange?.invoke()
+    }
+
+    /** Has a TV that shows the menu change to a newer page. A round is not cut short for it. */
+    private fun offerPage() {
+        val page = pages.page ?: return
+        if (game.game != MENU || page === serving) return
+        serving = page
+        server?.broadcast(Protocol.page(page.version))
     }
 
     private fun buzzForHit(power: Double) {
@@ -479,6 +514,7 @@ class PaddleService : Service() {
         private const val CHANNEL = "paddle"
         private const val NOTIFICATION_ID = 1
         private const val CALIBRATION_KEY = "v"
+        private const val PAGE_RETRY_MS = 5000L
         private val PORTS = 8080..8089
         const val TENNIS = "tennis"
         const val MENU = "menu"

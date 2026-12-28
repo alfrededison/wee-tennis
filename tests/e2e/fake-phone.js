@@ -2,7 +2,7 @@
 // WebSocket, and a hand that streams the motion of holding and moving it.
 const crypto = require('node:crypto');
 
-require('../../app/src/main/assets/web/js/vec.js');
+require('../../web/js/vec.js');
 const { quat } = globalThis.PS;
 
 const FLAT = quat.fromAxisAngle([1, 0, 0], -Math.PI / 2);

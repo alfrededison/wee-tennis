@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { stubContext, rng, inputAt } = require('./stub-canvas.js');
 
-const js = path.join(__dirname, '../../app/src/main/assets/web/js');
+const js = path.join(__dirname, '../../web/js');
 for (const f of ['vec.js', 'physics.js', 'games.js', 'menu.js']) require(path.join(js, f));
 const PS = globalThis.PS;
 if (!PS.GAMES['balloon-pop']) require(path.join(js, 'games/balloon-pop.js'));

@@ -12,7 +12,7 @@ const path = require('node:path');
 const { rng } = require('./stub-canvas.js');
 const { turned, ease, message, STEP } = require('./hand.js');
 
-require(path.join(__dirname, '../../app/src/main/assets/web/js/games/splash-run-body.js'));
+require(path.join(__dirname, '../../web/js/games/splash-run-body.js'));
 const PS = globalThis.PS;
 const { quat, v3 } = PS;
 const Body = PS.SplashRun.Body;

@@ -344,6 +344,10 @@ class MainActivity : Activity() {
     /** A slider for every setting in web/tuning.json. Changes reach the TV as the slider moves. */
     private fun showSettings() {
         val tuning = paddle?.tuning ?: return
+        if (tuning.settings.isEmpty()) {            // they come with the games
+            Toast.makeText(this, pageHint(paddle), Toast.LENGTH_LONG).show()
+            return
+        }
         val pad = (16 * resources.displayMetrics.density).toInt()
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -407,6 +411,13 @@ class MainActivity : Activity() {
         }
     }
 
+    /** What to say while there are no games to serve. */
+    private fun pageHint(p: PaddleService?) = when (p?.pageTrouble) {
+        null -> R.string.hint_page_loading
+        PageStore.Trouble.NO_ANSWER -> R.string.hint_page_no_answer
+        PageStore.Trouble.APP_TOO_OLD -> R.string.hint_page_app_too_old
+    }
+
     private fun render() {
         val p = paddle
         val game = p?.game ?: PaddleService.GameState()
@@ -414,9 +425,13 @@ class MainActivity : Activity() {
         val serverError = p?.serverError ?: false
         val connected = (p?.displays ?: 0) > 0
         val aimed = p?.aimed ?: false
-        val url = lanAddress?.takeIf { port != 0 }?.let { "http://$it:$port" }
+        // Without the games there is nothing to see at the address yet.
+        val pageMissing = p != null && p.pageMissing && !connected
+        val url = lanAddress?.takeIf { port != 0 && !pageMissing }?.let { "http://$it:$port" }
 
-        address.text = url ?: getString(if (serverError) R.string.address_failed else R.string.address_none)
+        address.text = url ?: getString(
+            if (serverError) R.string.address_failed else if (pageMissing) R.string.address_no_page else R.string.address_none
+        )
         status.setText(if (connected) R.string.status_connected else R.string.status_waiting)
         status.setTextColor(getColor(if (connected) R.color.good else R.color.muted))
         val tennis = game.isTennis
@@ -430,6 +445,7 @@ class MainActivity : Activity() {
         // What the TV is waiting for comes first; then what the game that is on has to say.
         val waitingFor = when {
             p != null && !p.sensorsAvailable -> R.string.hint_no_sensor
+            pageMissing && !serverError -> pageHint(p)
             url == null -> if (serverError) R.string.hint_server_failed else R.string.hint_no_network
             !connected -> R.string.hint_open_address
             !aimed && !menu -> R.string.hint_recenter

@@ -20,6 +20,8 @@ Android phone is the paddle, the pointer and the button.
 
 - The **phone app** reads its motion sensors, runs a small web server, and streams the motion
   over Wi‑Fi. Nothing is installed on the TV.
+- The **games** are not in the app: it downloads them from the web site and keeps them, so the internet is
+  needed the first time only. Each time it is opened it looks for newer ones.
 - The **TV or PC** opens the address shown on the phone in its browser. That page shows the
   games to pick from, draws the one that is on and runs all of its logic (physics, rules, the bot).
 
@@ -130,7 +132,7 @@ during which the phone does not turn at all can only be followed for a moment, a
 long a move is held, the size of the hit zone, the swing speed for full power, how much the ball
 comes to you, and so on). Changes apply on the TV as the slider moves and are remembered. The same
 values can be set from the address, e.g. `?tune=translation:2,feed:0`; the names are in
-`app/src/main/assets/web/tuning.json`.
+`web/tuning.json`.
 
 The paddle keeps working with the phone's screen off (a notification shows while it runs, with a
 Stop button). Leaving the app with the screen on stops it. For this the app asks, when opened, to be
@@ -189,12 +191,18 @@ npm run deploy
 The last one prints the address. `npm run dev` runs it on this machine instead, for a look at the screen's
 side (`http://localhost:8787`).
 
-`online/build.mjs` copies the page out of the app's assets and adds `online/public/` to it, so a change to a
-game is in both. `online/src/worker.js` holds the rooms.
+`online/build.mjs` copies the page out of `web/` and adds `online/public/` to it. `online/src/worker.js`
+holds the rooms.
+
+The page as it is in `web/` is also put into one file, `app.json`, which is where the app gets it
+(`PageStore.kt`). So a change to a game takes one deploy, and no new app: a TV has it when the page
+is loaded the next time, or as soon as it shows the menu. The app needs a new version only for what the phone
+itself does. If the page comes to need that, raise `NEEDS` in `online/build.mjs` and `GamePage.LEVEL`
+together: older apps then stay with the page they have.
 
 ## Adding a game
 
-A game is one file in `app/src/main/assets/web/js/games/` that calls `PS.registerGame`, plus a
+A game is one file in `web/js/games/` that calls `PS.registerGame`, plus a
 `<script>` line for it in `index.html`; the phone needs nothing new. (A big one may keep parts of
 itself in files named after it, loaded before it: Splash Run has `splash-run-body.js`, what the
 player's body does, and `splash-run-art.js`, the drawing.) `js/games.js` says what a
@@ -269,15 +277,16 @@ Playwright on `NODE_PATH`.
 | Path | What |
 | --- | --- |
 | `app/src/main/java/dev/pingswing/app/` | The phone app: sensors, web server, the service that keeps them running, controller and settings screen |
-| `app/src/main/assets/web/` | The page the TV loads |
-| `app/src/main/assets/web/js/shell.js` | The link to the phone, who is playing and with what, the game that is on |
+| `web/` | The page the TV loads, from the web site or from the app |
+| `app/src/main/java/dev/pingswing/app/PageStore.kt` | Gets that page from the web site for the app, and keeps it |
+| `web/js/shell.js` | The link to the phone, who is playing and with what, the game that is on |
 | `online/` | The web site: rooms (`src/worker.js`), the screen's end of one (`public/js/room.js`), the controller for a phone's browser (`public/pad.html`) |
-| `app/src/main/assets/web/js/games.js` | What a game is, where the phone points, the host of the arcade games |
-| `app/src/main/assets/web/js/menu.js` | The cards to pick a game from |
-| `app/src/main/assets/web/js/games/` | The games, one file each; `tennis.js` is table tennis's match, HUD, calibrating and range test |
-| `app/src/main/assets/web/js/physics.js` | Table tennis: ball flight, bounces, shot solvers, level settings |
-| `app/src/main/assets/web/js/game.js` | Table tennis: rules, serving, the bot, the paddle meeting the ball |
-| `app/src/main/assets/web/js/controller.js` | Phone motion to where the paddle is and how it is turned |
-| `app/src/main/assets/web/js/calibrate.js` | Calibration: taking the player's reach, and the paddle's place for a phone turned like it |
-| `app/src/main/assets/web/js/rangetest.js` | Range test: spots to take the paddle to, and which of them it got to |
-| `app/src/main/assets/web/js/render.js` | Table tennis: drawing |
+| `web/js/games.js` | What a game is, where the phone points, the host of the arcade games |
+| `web/js/menu.js` | The cards to pick a game from |
+| `web/js/games/` | The games, one file each; `tennis.js` is table tennis's match, HUD, calibrating and range test |
+| `web/js/physics.js` | Table tennis: ball flight, bounces, shot solvers, level settings |
+| `web/js/game.js` | Table tennis: rules, serving, the bot, the paddle meeting the ball |
+| `web/js/controller.js` | Phone motion to where the paddle is and how it is turned |
+| `web/js/calibrate.js` | Calibration: taking the player's reach, and the paddle's place for a phone turned like it |
+| `web/js/rangetest.js` | Range test: spots to take the paddle to, and which of them it got to |
+| `web/js/render.js` | Table tennis: drawing |

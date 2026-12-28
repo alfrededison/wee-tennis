@@ -7,6 +7,7 @@
 // each playing their own half; a third was turned away; the one who was left could play on alone; in
 // Bowling the buttons were those of the player whose turn it is; a phone that was reloaded, and a
 // screen that was, had their places back; and a phone alone can play by touch.
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium, devices } = require('playwright');
@@ -85,6 +86,12 @@ function hand() {
     const here = (n) => screen.evaluate((i) => window.pingSwing.players[i].here && window.pingSwing.players[i].connected(), n - 1);
     const current = () => screen.evaluate(() => window.pingSwing.current());
     const at = (n) => screen.evaluate((i) => { const p = window.pingSwing.players[i].input; return [p.x, p.y]; }, n - 1);
+
+    // The page in one piece, for the app: as it is in the source, without what the site adds.
+    const app = await (await fetch(new URL('/app.json', screen.url()))).json(), web = path.join(__dirname, '../../web');
+    const inWeb = fs.readdirSync(web, { recursive: true }).filter((f) => fs.statSync(path.join(web, f)).isFile() && !path.basename(f).startsWith('.'));
+    if (inWeb.sort().join() !== Object.keys(app.files).sort().join()) throw new Error('app.json has other files than the page: ' + Object.keys(app.files));
+    for (const f of inWeb) if (app.files[f] !== fs.readFileSync(path.join(web, f), 'utf8')) throw new Error('app.json has another ' + f);
 
     // ---- one phone ----
     const one = await newPhone('phone 1');

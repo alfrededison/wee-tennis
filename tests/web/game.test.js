@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const js = path.join(__dirname, '../../app/src/main/assets/web/js');
+const js = path.join(__dirname, '../../web/js');
 for (const f of ['vec.js', 'physics.js', 'calibrate.js', 'controller.js', 'rangetest.js', 'game.js']) require(path.join(js, f));
 const PS = globalThis.PS;
 const { quat, v3, TABLE: T } = PS;

@@ -2,7 +2,7 @@
 // the game that is on, the frame loop and the HUD around it.
 //
 // Phone -> page:  {t:'m', ...} motion (see controller.js)
-//                 {t:'cmd', c:'app', v: id}   which installation of the app this is, on connecting
+//                 {t:'cmd', c:'app', v: id}   which version of this page the app serves, on connecting
 //                 {t:'cmd', c:'tune', k: key of PS.TUNING, v: number}   a setting on the phone
 //                 {t:'cmd', c:'cal', v: calibration or null}   the one the phone keeps (calibrate.js)
 //                 {t:'cmd', c:'game', v: id}   open that game;  {t:'cmd', c:'menu'}   back to the menu
@@ -88,7 +88,7 @@
   var current = null;             // ... its id; null for the menu
   var tuneToasts = false;         // show a setting that the phone changes
   var toast = '', toastUntil = 0;
-  var appId = null;               // the installation of the phone app this page came from
+  var appId = null;               // the version of this page that the app serves
   var wasHeard = false;           // sound was playing at the last look
   var view = { w: 0, h: 0, css: 1, scale: 1, ox: 0, oy: 0 };   // the canvas, and the field's place in it
 
@@ -232,7 +232,7 @@
   function onCommand(m, player) {
     var now = performance.now();
     if (m.c === 'app') {
-      // The app has been updated while this page was open: get the page that goes with it.
+      // The app has got a newer page since this one was loaded: change to that.
       if (appId !== null && m.v !== appId) location.reload();
       appId = m.v;
     } else if (m.c === 'tune') {

@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const WEB = path.join(__dirname, '../../app/src/main/assets/web/js');
+const WEB = path.join(__dirname, '../../web/js');
 const SCRIPTS = ['vec.js', 'games.js', 'menu.js', 'games/splash-run-art.js'];
 for (const f of SCRIPTS) require(path.join(WEB, f));
 const { gallery } = require('../web/splash-run-views.js');

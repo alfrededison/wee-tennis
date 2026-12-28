@@ -6,7 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const ROOT = path.join(__dirname, '../../app/src/main/assets/web');
+const ROOT = path.join(__dirname, '../../web');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' };
 
 function start(port, only) {
