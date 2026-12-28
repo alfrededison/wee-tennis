@@ -313,3 +313,38 @@ html, body {
   font-size: 1.9vmin;
   color: #a9b8dc;
 }
+
+/* In a game: in the place of the pill, the code under the QR code. */
+#room.small {
+  left: auto;
+  right: 3.6vmin;
+  top: 3.6vmin;
+  flex-direction: column;
+  padding: 1vmin;
+  border-color: rgba(255, 255, 255, 0.14);
+  text-align: center;
+  pointer-events: none;
+}
+
+#room.small > div:last-child {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+#room.small #room-qr {
+  margin: 0;
+}
+
+#room.small #room-code {
+  margin: 0.6vmin 0 0;
+  font-size: 3.2vmin;
+}
+
+#room.small #room-how {
+  font-size: 2vmin;
+  color: #8df0b0;
+}
+
+#room.small #room-where, #room.small #room-how:empty {
+  display: none;
+}

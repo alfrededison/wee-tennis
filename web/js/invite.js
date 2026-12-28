@@ -1,6 +1,6 @@
 // The way in for a phone that could still join: a QR code in the corner of the menu that the cards leave
 // free, with the room code and the address in it. Both the page that the app serves (shell.js) and the
-// one on the web (online/public/js/room.js) show it.
+// one on the web (online/public/js/room.js) show it. The latter has it in a game too, small in the other corner.
 (function () {
   'use strict';
   var PS = window.PS = window.PS || {};
@@ -26,8 +26,9 @@
         qr.make();
         parts.qr.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
       },
-      show: function (on, how) {
+      show: function (on, how, small) {
         if (box.hidden === on) box.hidden = !on;
+        if (box.className !== (small ? 'small' : '')) box.className = small ? 'small' : '';
         if (on && parts.how.textContent !== how) parts.how.textContent = how;
       }
     };

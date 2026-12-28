@@ -74,18 +74,20 @@
       send: function (slot, text) { socket.send((slot + 1) + text); },
       code: function () { return code; },
       direct: function (slot) { return links[slot].up(); },
-      // Called every frame: the code large in the menu while a phone could still come in, small elsewhere.
+      // Called every frame. While a phone could still come in there is the QR code: large in the menu, and
+      // in a game small where the pill with the code is otherwise.
       show: function (menu, players) {
         invite.draw(pad, code);
         var names = players.map(function (p, i) { return here[i] ? 'P' + (i + 1) + ' \u2713' : ''; }).filter(Boolean).join('  ');
         var text = refused === 4000 ? 'This room is open in another tab' : (refused ? 'No room could be opened: reload the page'
           : (!up ? 'Connecting\u2026' : 'Room ' + PS.spokenCode(code) + (names ? '  \u00b7  ' + names : '')));
-        var big = up && menu && !(here[0] && here[1]), state = text + big;
+        var open = up && !(here[0] && here[1]), small = open && !menu, state = text + open + small;
         if (state === shown) return;
         shown = state;
         link.textContent = text;
         link.classList[names && up ? 'add' : 'remove']('on');
-        invite.show(big, here[0] || here[1] ? 'Room for a second player' : 'Play with your phone');
+        link.hidden = small;
+        invite.show(open, small ? names : (here[0] || here[1] ? 'Room for a second player' : 'Play with your phone'), small);
       }
     };
     return room;

@@ -134,11 +134,15 @@ function hand() {
     await point(one, 'balloon-pop');
     if (await screen.evaluate(() => window.pingSwing.active().duo)) throw new Error('one phone made a game for two');
     await shot(one, 'phone-game');
+    const inCorner = () => screen.evaluate(() => { const b = document.getElementById('room').getBoundingClientRect(); return b.width > 0 && b.left > innerWidth / 2; });
+    await until('the QR code in the corner of the game', inCorner);
+    await shot(screen, 'game-one');
 
     // ---- two, the second without the direct way ----
     const two = await newPhone('phone 2', { bare: true });
     await two.join(code);
     await until('the second phone', () => here(2));
+    await until('the QR code to go from a full room', async () => !await inCorner() && await screen.isVisible('#link'));
     if (await two.textContent('#who') !== 'PLAYER 2') throw new Error('the second phone is not player 2');
     await two.press('#recenter');
     if (await two.evaluate(() => window.pingPad.direct())) throw new Error('there was to be no direct way');

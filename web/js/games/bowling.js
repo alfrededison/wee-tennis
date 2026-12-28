@@ -1548,9 +1548,9 @@
       g.fillText(curveWord(last.curve), cx, y + 308);
     }
 
-    // Which pins stand, from above.
+    // Which pins stand, from above. The corner over it is the QR code's, in a room (style.css, #room.small).
     function drawInset(g) {
-      var x = 1256, y = 150, i, p, list = deck.standing(), up;
+      var x = 1256, y = 270, i, p, list = deck.standing(), up;
       panel(g, x, y, 308, 232);
       for (i = 0; i < 10; i++) {
         p = PIN_SPOT[i];
