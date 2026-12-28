@@ -101,6 +101,7 @@ function hand() {
     }), [ghostCode, id, role]);
     await comeIn('s', 'screen');
     await comeIn('a', 'pad');
+
     // The page in one piece, for the app: as it is in the source, without what the site adds.
     const app = await (await fetch(new URL('/app.json', screen.url()))).json(), web = path.join(__dirname, '../../web');
     const inWeb = fs.readdirSync(web, { recursive: true }).filter((f) => fs.statSync(path.join(web, f)).isFile() && !path.basename(f).startsWith('.'));

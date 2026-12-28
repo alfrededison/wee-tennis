@@ -35,10 +35,11 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /**
- * The paddle itself: serves the game page to the TV, streams the phone's motion to it, and buzzes
- * when the paddle meets the ball. Or it goes into a room ([join]), of the web site or of another phone
- * nearby, whose screen has the page from there: then it serves none. It is a foreground service so that all of this carries on with
- * the phone's screen off; [MainActivity] is only its face.
+ * The paddle itself: streams the phone's motion to the TV, and buzzes when the paddle meets the ball. It
+ * does so in one of two modes, once the player has chosen: it serves the game page to the TV itself
+ * ([standalone]), or goes into a room ([join]), of the web site or of another phone nearby, whose screen
+ * has the page from there. It is a foreground service so that all of this carries on with the phone's
+ * screen off; [MainActivity] is only its face.
  */
 class PaddleService : Service() {
 
@@ -120,7 +121,7 @@ class PaddleService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
-    /** To the pages of this phone's own server, or to a room. */
+    /** To the pages of this phone's own server, or to a room. Null until the player has chosen one of them. */
     @Volatile private var link: Link? = null
     /** Counts the links there have been: what an earlier one still has to say is of no interest. */
     @Volatile private var linkNumber = 0
@@ -144,10 +145,6 @@ class PaddleService : Service() {
     private lateinit var pages: PageStore
     /** The page as the TV has it: a newer one is for when it loads the page the next time. */
     @Volatile private var serving: GamePage? = null
-    /** There are no games to serve yet: they are being fetched from the web site. */
-    val pageMissing: Boolean get() = pages.page == null
-    /** Why that has not worked so far, or null. */
-    internal val pageTrouble: PageStore.Trouble? get() = pages.trouble
     var port = 0
         private set
     var serverError = false
@@ -166,7 +163,13 @@ class PaddleService : Service() {
     private var calibrationUntil = 0L
     /** Until when this app's scanner may be what covers the controller screen (elapsedRealtime). */
     private var scanningUntil = 0L
-    /** The room this phone is in, or null: then it serves the page itself. */
+    /** The player has chosen a mode, and the phone is a controller. */
+    val inMode: Boolean get() = link != null
+    /** There are no games to serve yet: they are being fetched from the web site. */
+    val pageMissing: Boolean get() = pages.page == null
+    /** Why that has not worked so far, or null. */
+    internal val pageTrouble: PageStore.Trouble? get() = pages.trouble
+    /** The room this phone is in, or null: then it serves the page itself, if it is [inMode] at all. */
     var room: RoomAddress? = null
         private set
     /** Which player it is there, 1 or 2; 0 while the room is not connected. With its own page it is the first. */
@@ -246,11 +249,16 @@ class PaddleService : Service() {
             NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
         )
         stayAwake()
-        // The app was left while it was in a room, just now: that is where it goes back to.
-        val kept = roomPrefs()
-        val recent = System.currentTimeMillis() - kept.getLong(ROOM_AT_KEY, 0) in 0..ROOM_KEPT_MS
-        val address = if (recent) RoomAddress.parse(kept.getString(ROOM_KEY, null)) else null
-        if (address != null) enter(address, kept.getString(ROOM_ID_KEY, null) ?: newRoomId(), known = true) else startServer()
+        // The app was left in the middle of things, just now: that is where it goes back to. Otherwise
+        // it is for the player to choose.
+        val kept = modePrefs()
+        val recent = System.currentTimeMillis() - kept.getLong(LEFT_AT_KEY, 0) in 0..MODE_KEPT_MS
+        val mode = if (recent) kept.getString(MODE_KEY, null) else null
+        val address = RoomAddress.parse(mode)
+        when {
+            address != null -> enter(address, kept.getString(ROOM_ID_KEY, null) ?: newRoomId(), known = true)
+            mode == STANDALONE -> startServer()
+        }
         pages.refresh()
         sensors.start()
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
@@ -288,7 +296,7 @@ class PaddleService : Service() {
         main.removeCallbacks(getPage)
         unregisterReceiver(wokenOrUnlocked)
         sensors.stop()
-        if (room != null) roomPrefs().edit().putLong(ROOM_AT_KEY, System.currentTimeMillis()).apply()
+        if (inMode) modePrefs().edit().putLong(LEFT_AT_KEY, System.currentTimeMillis()).apply()
         link?.stop()
         link = null
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -427,32 +435,43 @@ class PaddleService : Service() {
             }
     }
 
+    /** Serves the game page to the TV. */
+    fun standalone() {
+        keepMode(STANDALONE, null)
+        startServer()
+        pages.refresh()
+        onChange?.invoke()
+    }
+
     /** Goes into a room. The phone's own server is not needed there, and stops. */
     fun join(address: RoomAddress) {
-        // The code on this phone's own TV, which is for the second player's: going there would end it.
+        // The code on this phone's own TV, which is for the second player's: nobody else is there to serve it.
         if (address.nearby && address.code == CODE && (port == 0 || address.site.endsWith(":$port"))) {
             roomComplaint = R.string.toast_room_own
             onChange?.invoke()
             return
         }
         val id = newRoomId()
-        roomPrefs().edit().putString(ROOM_KEY, address.toString()).putString(ROOM_ID_KEY, id)
-            .putLong(ROOM_AT_KEY, System.currentTimeMillis()).apply()
+        keepMode(address.toString(), id)
         enter(address, id, known = false)
         onChange?.invoke()
     }
 
-    /** Leaves the room, and serves the page again. */
-    fun leaveRoom() {
-        roomPrefs().edit().clear().apply()
-        startServer()
+    /** Leaves the room, or stops serving the page: the player is to choose again. */
+    fun leave() {
+        modePrefs().edit().clear().apply()
+        unlink()
         onChange?.invoke()
     }
 
     /** Why the room was left, if it was not the player who did: said once. */
     fun takeRoomComplaint(): Int? = roomComplaint.also { roomComplaint = null }
 
-    private fun roomPrefs() = getSharedPreferences("room", Context.MODE_PRIVATE)
+    private fun modePrefs() = getSharedPreferences("room", Context.MODE_PRIVATE)
+
+    /** [mode] is a room's address, or [STANDALONE]. */
+    private fun keepMode(mode: String, roomId: String?) = modePrefs().edit().putString(MODE_KEY, mode)
+        .putString(ROOM_ID_KEY, roomId).putLong(LEFT_AT_KEY, System.currentTimeMillis()).apply()
 
     private fun newRoomId(): String = UUID.randomUUID().toString().replace("-", "")
 
@@ -496,7 +515,7 @@ class PaddleService : Service() {
                     RoomLink.NO_SITE -> R.string.toast_room_no_site
                     else -> R.string.toast_room_closed
                 }
-                leaveRoom()
+                leave()
             }
         }
         link = RoomLink(address, id, listener, known).also { it.start() }
@@ -505,6 +524,7 @@ class PaddleService : Service() {
     private fun startServer() {
         val number = unlink()
         player = 1
+        serving = pages.page
         val listener = object : GameServer.Listener {
             override fun onStarted(port: Int) = onLink(number) { this@PaddleService.port = port }
             override fun onFailed(error: IOException) = onLink(number) {
@@ -525,7 +545,6 @@ class PaddleService : Service() {
 
             override fun onMessage(text: String) = hear(number, text)
         }
-        serving = pages.page
         link = GameServer(PORTS, CODE, ::loadWebFile, listener).also { it.start() }
     }
 
@@ -644,10 +663,11 @@ class PaddleService : Service() {
         private const val CHANNEL = "paddle"
         private const val NOTIFICATION_ID = 1
         private const val CALIBRATION_KEY = "v"
-        private const val ROOM_KEY = "address"
+        private const val MODE_KEY = "address"
+        private const val STANDALONE = "standalone"
         private const val ROOM_ID_KEY = "id"
-        private const val ROOM_AT_KEY = "at"
-        private const val ROOM_KEPT_MS = 10 * 60_000L       // as long as the site keeps a room nobody is in
+        private const val LEFT_AT_KEY = "at"
+        private const val MODE_KEPT_MS = 10 * 60_000L       // as long as the site keeps a room nobody is in
         private const val PAGE_RETRY_MS = 5000L
         private val PORTS = 8080..8089
         // The same for as long as the app is running, for a second phone that comes back.

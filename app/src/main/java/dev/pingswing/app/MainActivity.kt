@@ -19,38 +19,50 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.journeyapps.barcodescanner.ScanIntentResult
 import com.journeyapps.barcodescanner.ScanOptions
 import java.util.Locale
 
 /**
- * The controller screen: Recenter, the action button of the game that is on, the list of games,
- * the game buttons, the score, the address for the TV, Calibrate, Test range and the settings. Its Join
- * room takes the phone into a room of the web site, or to the page of another phone, instead: by the QR
- * code that the screen there shows.
+ * First the choice between the two modes: Standalone, in which this phone serves the page, and Join room,
+ * which takes it into a room of the web site, or to the page of another phone, by the QR code that the
+ * screen there shows (or, for the web site, by typing its digits). Then the controller screen: Recenter, the action button of the game that is on, the list of games,
+ * the game buttons, the score, the address for the TV, Calibrate, Test range and the settings.
+ * Change mode, or Back, leads back to the choice.
  * The paddle itself lives in [PaddleService], which keeps going with the screen off.
  */
 class MainActivity : Activity() {
 
+    private lateinit var modes: View
+    private lateinit var controller: View
     private lateinit var status: TextView
     private lateinit var score: TextView
     private lateinit var hint: TextView
     private lateinit var address: TextView
     private lateinit var addressLabel: TextView
     private lateinit var steps: TextView
-    private lateinit var roomButton: Button
     private lateinit var pauseButton: Button
     private lateinit var levelButton: Button
     private lateinit var newGameButton: Button
@@ -73,6 +85,8 @@ class MainActivity : Activity() {
     private var lanAddress: String? = null
     /** A room to go into as soon as the service is there to do it. */
     private var roomToJoin: RoomAddress? = null
+    /** From Android 13: what Back does on the controller screen, while that is showing. */
+    private var backToModes: OnBackInvokedCallback? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -107,20 +121,26 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        layoutInflater.inflate(R.layout.modes, findViewById(android.R.id.content))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        modes = findViewById(R.id.modes)
+        controller = findViewById(R.id.controller)
         status = findViewById(R.id.status)
         score = findViewById(R.id.score)
         hint = findViewById(R.id.hint)
         address = findViewById(R.id.address)
         addressLabel = findViewById(R.id.address_label)
         steps = findViewById(R.id.steps)
-        roomButton = findViewById(R.id.room)
         pauseButton = findViewById(R.id.pause)
         levelButton = findViewById(R.id.level)
         newGameButton = findViewById(R.id.new_game)
         calibrateButton = findViewById(R.id.calibrate)
 
+        findViewById<Button>(R.id.mode_standalone).setOnClickListener { paddle?.standalone() }
+        findViewById<Button>(R.id.mode_join).setOnClickListener { scanRoom() }
+        findViewById<Button>(R.id.mode_type_code).setOnClickListener { typeRoom() }
+        findViewById<Button>(R.id.change_mode).setOnClickListener { paddle?.leave() }
         findViewById<Button>(R.id.recenter).setOnClickListener { recenter() }
         findViewById<Button>(R.id.settings).setOnClickListener { showSettings() }
         calibrateButton.setOnClickListener { calibrate() }
@@ -128,7 +148,6 @@ class MainActivity : Activity() {
         rangeButton.setOnClickListener { testRange() }
         gamesButton = findViewById(R.id.games)
         gamesButton.setOnClickListener { showGames() }
-        roomButton.setOnClickListener { if (paddle?.room == null) scanRoom() else paddle?.leaveRoom() }
         actionButton = findViewById(R.id.action)
         // Down and up both matter: a game may fire for as long as the button is held.
         actionButton.setOnTouchListener { _, event ->
@@ -213,7 +232,32 @@ class MainActivity : Activity() {
         if (isFinishing) stopService(Intent(this, PaddleService::class.java))
     }
 
+    /** Back on the controller screen, before Android 13; since then it is [backToModes]. */
+    @Deprecated("Deprecated in Java")
+    @SuppressLint("GestureBackNavigation")
+    override fun onBackPressed() {
+        if (inMode()) paddle?.leave() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    private fun inMode() = paddle?.inMode == true
+
+    /** Shows the choice of the mode, or the controller screen once it is made. */
+    private fun showScreen(chosen: Boolean) {
+        modes.visibility = if (chosen) View.GONE else View.VISIBLE
+        controller.visibility = if (chosen) View.VISIBLE else View.GONE
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || chosen == (backToModes != null)) return
+        if (chosen) {
+            backToModes = OnBackInvokedCallback { paddle?.leave() }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+            }
+        } else {
+            backToModes?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backToModes = null
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (!inMode()) return super.onKeyDown(keyCode, event)
         // The volume keys are the two buttons a hand gripping the phone can find without looking.
         when (keyCode) {
             // In a round played by swinging the phone they are under the very fingers that grip it. A
@@ -227,7 +271,7 @@ class MainActivity : Activity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+        inMode() && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) ||
             super.onKeyUp(keyCode, event)
 
     /** The buttons work as ever, but not for a hand that swings or shakes the phone it is around. */
@@ -320,6 +364,50 @@ class MainActivity : Activity() {
             .setOrientationLocked(true)         // upright, as the manifest has it
         paddle?.setScanning(true)
         startActivityForResult(scan.createScanIntent(this), SCAN)
+    }
+
+    /** Asks for the six digits of a room of the web site. */
+    private fun typeRoom() {
+        val site = getString(R.string.room_site)
+        fun typed(text: CharSequence) = RoomAddress.parse("$site/pad#$text")
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val code = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_GO
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            hint = "000000"
+            gravity = Gravity.CENTER
+            textSize = 32f
+            typeface = Typeface.MONOSPACE
+            letterSpacing = 0.2f
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.room_type_title)
+            .setMessage(getString(R.string.room_type_how, site.substringAfter("://")))
+            .setView(FrameLayout(this).apply {
+                setPadding(pad, 0, pad, 0)
+                addView(code)
+            })
+            .setPositiveButton(R.string.room_join) { _, _ ->
+                roomToJoin = typed(code.text)
+                joinRoom()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+        code.requestFocus()
+        val join = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        join.isEnabled = false
+        code.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(text: Editable) { join.isEnabled = typed(text) != null }
+            override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = Unit
+        })
+        code.setOnEditorActionListener { _, _, _ ->
+            if (join.isEnabled) join.performClick()
+            true
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -495,6 +583,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         val p = paddle
+        if (p != null) showScreen(p.inMode)         // it is there in a moment: until then, what was showing
         val game = p?.game ?: PaddleService.GameState()
         val port = p?.port ?: 0
         val serverError = p?.serverError ?: false
@@ -516,7 +605,6 @@ class MainActivity : Activity() {
             else -> getString(R.string.room_label, room.host)
         }
         steps.setText(if (room == null) R.string.steps else if (room.nearby) R.string.steps_room_nearby else R.string.steps_room)
-        roomButton.setText(if (room == null) R.string.room_join else R.string.room_leave)
         status.text = when {
             room == null -> getString(if (!connected) R.string.status_waiting else if (p?.guest == true) R.string.status_two else R.string.status_connected)
             p.player > 0 -> getString(R.string.status_player, p.player)
