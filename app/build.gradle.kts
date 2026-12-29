@@ -3,7 +3,7 @@ plugins {
 }
 
 // The release key is kept out of the project: the keystore in ~/.android, its password in the macOS
-// Keychain (see "Release" in README.md). Elsewhere, both can be given in the environment. Without a
+// Keychain (see "Release" in docs/DEVELOPMENT.md). Elsewhere, both can be given in the environment. Without a
 // keystore a release build comes out unsigned, and only a release build asks for the password.
 val releaseKeystore = file(
     System.getenv("PING_SWING_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/ping-swing-release.jks"
@@ -15,6 +15,10 @@ fun releasePassword(): String = System.getenv("PING_SWING_KEYSTORE_PASSWORD")
         commandLine("security", "find-generic-password", "-s", "ping-swing-release", "-w")
     }.standardOutput.asText.get().trim()
 
+// Set by .github/workflows/release.yml, one higher at each run: an update has to have a higher version code
+// than what it replaces. A build made by hand has none.
+val ciBuild = System.getenv("PING_SWING_BUILD")?.toInt()
+
 android {
     namespace = "dev.pingswing.app"
     compileSdk = 36
@@ -23,8 +27,8 @@ android {
         applicationId = "dev.pingswing.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "3.0"
+        versionCode = 5 + (ciBuild ?: 0)
+        versionName = "3.0" + (ciBuild?.let { ".$it" } ?: "")
     }
 
     if (signRelease) {
