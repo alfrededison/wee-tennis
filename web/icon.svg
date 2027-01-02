@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The paddle and the ball of the app's icon (ic_launcher_foreground.xml), larger. online/images.mjs makes the site's other icons of it. -->
+  <rect id="ground" width="64" height="64" rx="14" fill="#161f40"/>
+  <g id="art">
+    <g transform="rotate(35 35 29)">
+      <path d="M30.5 40h9v17a4.5 4.5 0 0 1-9 0z" fill="#c9995a"/>
+      <ellipse cx="35" cy="26" rx="19" ry="20" fill="#e2483d"/>
+      <path d="M21.5 40h27a19 20 0 0 1-9 5.3h-9a19 20 0 0 1-9-5.3z" fill="#b5352c"/>
+    </g>
+    <circle cx="12.5" cy="14.5" r="6.5" fill="#fff"/>
+  </g>
+</svg>

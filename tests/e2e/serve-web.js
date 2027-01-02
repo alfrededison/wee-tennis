@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '../../web');
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.svg': 'image/svg+xml' };
 
 function start(port, only) {
   const server = http.createServer((req, res) => {

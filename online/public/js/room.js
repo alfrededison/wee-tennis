@@ -8,7 +8,8 @@
 
   // A phone that opens the site is far more likely to be the controller than the screen. Its own page
   // leads back here with ?solo, to play on the phone itself: then there is no room at all.
-  var phone = /iPhone|Android.*Mobile/.test(navigator.userAgent);
+  // (A search engine looks at the site as a phone too, and is to find this page, not the controller.)
+  var phone = /iPhone|Android.*Mobile/.test(navigator.userAgent) && !/bot\b|Google-InspectionTool|Lighthouse/i.test(navigator.userAgent);
   if (has('solo')) { PS.solo = true; return; }
   if (phone && !has('screen')) { location.replace('pad' + (/^#\d{6}$/.test(location.hash) ? location.hash : '')); return; }
 

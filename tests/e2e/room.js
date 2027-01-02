@@ -7,8 +7,9 @@
 // each playing their own half; a third was turned away; the one who was left could play on alone, be the
 // other gone or only locked; in Bowling the buttons were those of the player whose turn it is; in Table
 // Tennis the two played each other; a phone that was reloaded, and a screen that was, had their places
-// back; a phone that had gone without a word did not keep its place; and a phone alone can play by touch,
-// its two buttons pressing nothing in the game behind them.
+// back; a phone that had gone without a word did not keep its place; a phone alone can play by touch,
+// its two buttons pressing nothing in the game behind them; and a search engine that looks at the site as a
+// phone is not led to the controller.
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -265,6 +266,10 @@ function hand() {
     await alone.goto(BASE);
     await until('a phone to be led to the controller', async () => /\/pad$/.test(alone.url()));
     await alone.click('a[href*=solo]');
+    const engine = await (await browser.newContext({ ...devices['Pixel 7'], userAgent: devices['Pixel 7'].userAgent + ' (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' })).newPage();
+    await engine.goto(BASE);
+    await until('a search engine to be shown the games', () => engine.evaluate(() => !!window.pingSwing && /Table Tennis/.test(document.getElementById('scene').textContent)));
+    await engine.context().close();
     await until('the page on the phone', () => alone.evaluate(() => !!window.pingSwing));
     const card = await alone.evaluate(() => {
       const b = PS.menuLayout(PS.GAME_LIST.length)[1], v = window.pingSwing.view;

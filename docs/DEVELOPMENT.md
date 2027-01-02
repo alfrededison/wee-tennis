@@ -101,6 +101,12 @@ side (`http://localhost:8787`).
 `online/build.mjs` copies the page out of `web/` and adds `online/public/` to it. `online/src/worker.js`
 holds the rooms.
 
+What search engines and links to the site show is in `online/head.html`, which the build puts into both pages
+together with a list of the games. The address of the site is in there, in `online/public/robots.txt` and in
+`online/public/sitemap.xml`: change it in all three if the site moves. The icon is `web/icon.svg`. After a change to
+it, `NODE_PATH=<dir containing playwright> node online/images.mjs` makes the site's other icons and the picture shown
+with a link (`online/public/og.jpg`) anew.
+
 The page as it is in `web/` is also put into one file, `app.json`, which is where the app gets it
 (`PageStore.kt`). So a change to a game takes one deploy, and no new app: a TV on Standalone has it when the page
 is loaded the next time, or as soon as it shows the menu. The app needs a new version only for what the phone
